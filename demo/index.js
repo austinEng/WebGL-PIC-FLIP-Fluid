@@ -124,7 +124,8 @@ var simulationControls = {
   ipp: true,
   density: 100000,  // particles per cubic meter
   solverSteps: 100,
-  smooth: 5
+  smooth: 5,
+  midpoint: false
 }
 
 initialize(simulationControls)
@@ -136,6 +137,7 @@ fluidSettings.add(simulationControls, 'solverSteps', 1, 1000)
 fluidSettings.add(simulationControls, 'precondition')
 fluidSettings.add(simulationControls, 'ipp')
 fluidSettings.add(simulationControls, 'smooth', 0, 100)
+fluidSettings.add(simulationControls, 'midpoint').name('Midpoint flow')
 fluidSettings.open()
 var controls = gui.addFolder('Controls')
 controls.add(simulationControls, 'start')

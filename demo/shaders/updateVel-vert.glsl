@@ -1,74 +1,53 @@
-
 attribute float v_id;
 uniform sampler2D u_particles;
 uniform sampler2D u_gA;
 uniform sampler2D u_gOld;
-
 uniform float u_cellSize;
 uniform vec3 u_min;
+uniform vec3 u_max;
 uniform ivec3 u_count;
-
 uniform int u_particleTexLength;
 uniform int u_gridTexLength;
-
 uniform float u_t;
 uniform float u_smooth;
-
+uniform bool u_midpoint;
 varying vec4 val;
-
 
 @import ./include/grid;
 
+vec3 velocityAt(sampler2D grid, vec3 pos) {
+    return vec3(
+        gridComponentInterpolate(grid, pos, u_min, -vec3(0,0.5,0.5), u_count, u_gridTexLength, u_cellSize, 0),
+        gridComponentInterpolate(grid, pos, u_min, -vec3(0.5,0,0.5), u_count, u_gridTexLength, u_cellSize, 1),
+        gridComponentInterpolate(grid, pos, u_min, -vec3(0.5,0.5,0), u_count, u_gridTexLength, u_cellSize, 2)
+    );
+}
+
 void main() {
-    int pIdx = (int(v_id) / 2) * 2;
-    int vIdx = pIdx + 1;
+    int id = int(v_id);
+    int pixel = 2 * (id / 2);
+    int row = pixel / u_particleTexLength;
+    vec2 uv = (vec2(pixel - row * u_particleTexLength, row) + 0.5) / float(u_particleTexLength);
+    vec4 pos = texture2D(u_particles, uv);
+    vec3 current = velocityAt(u_gA, pos.xyz);
 
-    int isPos = int(v_id) - 2*(int(v_id) / 2);
-
-    int pV = pIdx / u_particleTexLength;
-    int pU = pIdx - pV * u_particleTexLength;
-
-    int vV = vIdx / u_particleTexLength;
-    int vU = vIdx - vV * u_particleTexLength;
-
-    vec2 pUV = (vec2(pU, pV) + 0.01) / float(u_particleTexLength);
-    vec2 vUV = (vec2(vU, vV) + 0.01) / float(u_particleTexLength);
-
-    vec4 pos = texture2D(u_particles, pUV);
-    vec4 vel = texture2D(u_particles, vUV);
-
-    if (isPos == 1) {
-        val = pos;
-        gl_Position = vec4(pUV * 2.0 - 1.0, 0.0, 1.0);
+    if (id == pixel && u_midpoint) {
+        // Follow the projected velocity field with a midpoint (RK2) step.
+        vec3 mid = clamp(pos.xyz + 0.5 * u_t * current, u_min, u_max);
+        val = vec4(clamp(pos.xyz + u_t * velocityAt(u_gA, mid), u_min, u_max), pos.w);
     } else {
-
-        vec3 velA = vec3(
-            gridComponentInterpolate(u_gA, pos.rgb, u_min, -vec3(0,0.5,0.5), u_count, u_gridTexLength, u_cellSize, 0),
-            gridComponentInterpolate(u_gA, pos.rgb, u_min, -vec3(0.5,0,0.5), u_count, u_gridTexLength, u_cellSize, 1),
-            gridComponentInterpolate(u_gA, pos.rgb, u_min, -vec3(0.5,0.5,0), u_count, u_gridTexLength, u_cellSize, 2)
-        );
-        vec3 velB = vec3(
-            gridComponentInterpolate(u_gOld, pos.rgb, u_min, -vec3(0,0.5,0.5), u_count, u_gridTexLength, u_cellSize, 0),
-            gridComponentInterpolate(u_gOld, pos.rgb, u_min, -vec3(0.5,0,0.5), u_count, u_gridTexLength, u_cellSize, 1),
-            gridComponentInterpolate(u_gOld, pos.rgb, u_min, -vec3(0.5,0.5,0), u_count, u_gridTexLength, u_cellSize, 2)
-        );
-
-        // velA = vec3(
-        //     gridComponentInterpolate(u_gA, pos.rgb + velA * u_t * 0.5, u_min, -vec3(0,0.5,0.5), u_count, u_gridTexLength, u_cellSize, 0),
-        //     gridComponentInterpolate(u_gA, pos.rgb + velA * u_t * 0.5, u_min, -vec3(0.5,0,0.5), u_count, u_gridTexLength, u_cellSize, 1),
-        //     gridComponentInterpolate(u_gA, pos.rgb + velA * u_t * 0.5, u_min, -vec3(0.5,0.5,0), u_count, u_gridTexLength, u_cellSize, 2)
-        // );
-        // velB = vec3(
-        //     gridComponentInterpolate(u_gOld, pos.rgb + velB * u_t * 0.5, u_min, -vec3(0,0.5,0.5), u_count, u_gridTexLength, u_cellSize, 0),
-        //     gridComponentInterpolate(u_gOld, pos.rgb + velB * u_t * 0.5, u_min, -vec3(0.5,0,0.5), u_count, u_gridTexLength, u_cellSize, 1),
-        //     gridComponentInterpolate(u_gOld, pos.rgb + velB * u_t * 0.5, u_min, -vec3(0.5,0.5,0), u_count, u_gridTexLength, u_cellSize, 2)
-        // );
-
-        val.rgb = (1.0 - u_smooth) * (vel.rgb + (velA - velB)) + u_smooth * velA;
-        // val.rgb = velA;
-        val.a = vel.w;
-        gl_Position = vec4(vUV * 2.0 - 1.0, 0.0, 1.0);
+        // The FLIP increment is sampled at the original particle position.
+        vec2 velUV = uv + vec2(1.0 / float(u_particleTexLength), 0.0);
+        vec4 vel = texture2D(u_particles, velUV);
+        vec3 flip = vel.xyz + (current - velocityAt(u_gOld, pos.xyz));
+        vec3 next = (1.0 - u_smooth) * flip + u_smooth * current;
+        if (id == pixel) {
+            val = vec4(clamp(pos.xyz + u_t * next, u_min, u_max), pos.w);
+        } else {
+            uv = velUV;
+            val = vec4(next, vel.w);
+        }
     }
-    
+    gl_Position = vec4(uv * 2.0 - 1.0, 0.0, 1.0);
     gl_PointSize = 1.0;
 }

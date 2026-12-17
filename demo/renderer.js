@@ -68,10 +68,9 @@ export default function Renderer(gl) {
   window.addEventListener('load', e => {
     setup()
     resize()
+    window.addEventListener('resize', resize)
     rendererReady()
   })
-
-  window.addEventListener('resize', resize)
 
   return {
     draw,

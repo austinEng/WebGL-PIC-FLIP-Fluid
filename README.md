@@ -42,19 +42,17 @@ The following will be an abbreviated breakdown of how all of the steps in the fl
 
 ### Particle-to-Grid
 
-This first step is a fairly tricky and annoying part of the solve. For every particle, we need to project it's velocity to possibly 3x27 = 81 different locations. There are three grids to project onto (U, V, W for X, Y, Z velocities) but we need to project onto the 27 cells in our direct neighborhood. To do this, we do exactly that. For every particle, we render 81 gl.POINTS. In practice, this is calling `gl.drawArrays(pointBuffer, 0, 81*pointCount)`.
+The MAC grid stores velocity components on staggered faces. For each component, the shader locates the particle on that face lattice and transfers velocity to the eight surrounding samples. The weight is the product of three linear factors, each equal to `max(1 - abs(distance), 0)` in cell widths. Both transfer directions clamp to the same face bounds and use the same trilinear weights.
 
-We number these points with increasing values so that in the vertex shader we can correctly compute which grid we are to project onto. After calculating the correct grid and grid location, we compute the UV coordinate of that position and set glPosition accordingly.
-
-Note that we want each grid cell to store the weighted average of all the nearby particles so we actually need to accumulate all of the nearby velocities and keep track of their weights. To do this, we preface our draw call with `gl.enable(gl.BLEND)` and `gl.blendFunc(gl.ONE, gl.ONE)`. This will allow us to take advantage of hardware blending functions to accumulate influences. In practice, we do this draw call twice, writing to different framebuffers. To one we write velocity * weight, and to the other we write just the weight. Finally, we bind both textures and render a texture-sized quad, dividing all accumulated velocities by their respective cumulative weight.
-
-### Copy-Grid
-
-At this point, we copy our velocity field to a new texture. This is important for later computing the change in grid velocity.
+The 24 scatter draws cover three components and eight offsets. Additive blending accumulates `(weight × velocity, weight)` in the red and green channels. A fullscreen pass divides each weighted sum by its weight sum and packs the three components into one texture.
 
 ### Mark-Cells
 
-In this step we mark cells with the type of their contents: either SOLID, FLUID, or AIR. Marking cells is important because we use this information later to set up our pressure equations. To accomplish this, we do a similar scatter-approach taken in the particle-to-grid transfer. All cells are originally air (value is 0). We then render 7 points for each particle. We use 7 because we actually want to mark the cells at the fluid boundary as fluid as well, we we extend the fluid-marking in each cardinal direction. Using the point index, we compute the grid cell we want to project onto and write a value of 1.0 (FLUID) to the computed UV coordinate. If there are solids in the scene, we do the same thing for them. Note: we __do not__ use `gl.blend(gl.ONE, gl.ONE)`. We do not want to accumulate the values of cell types.
+The type texture starts as air. One point per particle marks its containing cell as fluid, with particles on an upper wall assigned to the last physical cell. Only occupied cells participate in the pressure solve. Empty neighbors remain air even when they receive velocity contributions.
+
+### Copy-Grid
+
+The solver saves the grid velocity before applying forces, wall conditions and pressure. With **Midpoint flow** enabled, it first extends velocities two layers into the air so the saved field and the projected field use the same stencil at the original particle positions.
 
 ### Gravity-Update
 
@@ -70,30 +68,32 @@ The system is solved using the [preconditioned conjugate gradient method](https:
 
 __Preconditioning__
 
-Preconditioning is an extremely important step of the solve which makes it signficiantly faster to solve. `A` is typically not an invertible matrix, but preconditioning constructs an approximate inverse of `A` which enables us to get much closer to the correct solution in less time. Typically, CPU solvers use an Incomplete Cholesky preconditioner which works very, very well. However, it is not well suited to a GPU or shader implementation because it requires doing two triangular matrix solves with forward and backsubstitution for every iteration. On a GPU this is absolutely terrible and would involve hundreds of serial kernel invocations or draw calls. Instead, we use the Incomplete Poisson preconditioner which is accomplished with just two draw calls.
+The default solver uses the Incomplete Poisson preconditioner (IPP). Let `L` be the strictly lower triangular part of the pressure matrix and `D` its diagonal. With `H = I - L D⁻¹`, the approximate inverse is `H Hᵀ`. Two fullscreen passes compute `z = H Hᵀ r`.
 
-Given a residual vector `r`, we want compute `z = Mr`, where `M` is an approximate inverse of `A`. The Incomplete Poisson preconditioner says that M = (I - LD<sup>-1</sup>)(I - D<sup>-1</sup>L) where `L` i strictly the lower diagonal entries of `A` and `D` is strictly the diagonal entires of `A`. We just need to compute z = (I - LD<sup>-1</sup>)(I - D<sup>-1</sup>L)r which is just two draw calls, one for each matrix multiply.
+1. Compute `q = r - D⁻¹ Lᵀ r` using the three positive neighbors and the current cell's diagonal.
+2. Compute `z = q - L D⁻¹ q` using the three negative neighbors and their diagonals.
 
-For each entry in `r`:
+Disabling IPP while keeping preconditioning enabled selects red-black IC(0). Every face neighbor has the opposite color, so red pivots are independent and black pivots depend only on red ones. The solver builds the inverse pivots once per time step, then applies the two triangular factors in two passes per iteration.
 
-  1.  Set `z[i] = r[i] - r * L[i, :] * 1/d`. This is easy because `L` is sparse and has just 3 items in row i. `d` is just the diagonal entry corresponding to *row* i.
-  2. Set `z[i] = z[i] - z * L[i, :] * 1/d`. This is easy because `L` is sparse and has just 3 items in row i. `d` is just the diagonal entry corresponding to *column* i.
-
+PCG starts with `s = z`. Subsequent iterations preserve the previous direction until the update `s = z + βs`. With preconditioning disabled, plain CG uses the residual in place of `z`.
 
 __Dot Products__
 
-Unfortunately, we need to take three dot products every iteration, which is not a very parallel operation. We once again take advantage of texture blending and using `gl.blend(gl.ONE, gl.ONE)` and write all products to the same UV coordinate to accumulate them.
-
+The solver computes `rᵀz` once before the loop. Each iteration computes `sᵀAs` and the next `rᵀz` by additive blending. Two rows of a small texture alternate between the old and new values so the next iteration can reuse the result.
 
 ### Velocity Extrapolation
 
-In this step we extrapolate velocities to push the velocities one grid cell past the fluid cells. This is important so that particles don't lose energy when they come in contact with air cells. This is implemented in a fragment shader as a gather operation which does a few grid type checks in the cardinal directions and appropriately updates velocity.
+The pressure projection fixes normal velocities at stationary walls and updates faces touching fluid, including fluid-air interfaces. The default extrapolation fills one layer of air-air faces using the four transverse neighbors of each face. **Midpoint flow** instead averages valid neighbors in all six directions, extending the projected field four layers to support sampling along a trajectory. Each component tracks its own validity in the grid texture's alpha channel. Both paths preserve the projected fluxes of fluid cells.
 
 ### Grid-To-Particle
 
-The grid-to-particle transfer is much simpler than the particle-to-grid transfer. For this, we only need to compute our fractional grid cell index and then trilinear-ly interpolate our new updated velocity.
+The shader blends the projected grid velocity (PIC) with the previous particle velocity plus the change in grid velocity (FLIP). Both samples for FLIP use the original particle position. The default step advances the position with this blended velocity.
+
+To try the alternative, enable **Fluid → Midpoint flow** and use **Controls → restart** for a fresh run. This mode estimates the halfway position using the projected grid velocity, then samples the projected field there to advance the particle for the full step. It keeps the same PIC/FLIP velocity update. The grid is held fixed during this midpoint calculation. Neither mode guarantees monotonic particle energy.
 
 ## Performance
+
+The following measurements are historical and predate the solver corrections.
 
 **Tested on: Windows 10, i7-4770K @ 3.50GHz 16GB, GTX 780 3072MB**
 
@@ -106,13 +106,13 @@ The grid-to-particle transfer is much simpler than the particle-to-grid transfer
 | 500,000        | 0.5                       | 6                        |
 | 1,000,000      | 0.2                       | 3                        |
 
-As we can see, using the Incomplete Poisson preconditioner has signficant performance benefits and is able to more effectively handle high grid resolutions.
-
-Keeping grid density constant but doubling particle density, these numbers are exactly the same, confirming that the limiting factor for performance is the pressure solve, which is bound by grid density.
-
 ## Build
 
 1. [Install `Node.js`](https://nodejs.org/en/download/)
 2. Fork and clone this repository.
 3. `npm install` in the project root directory.
 4. `npm run build` and open `demo/index.html` OR `npm start` and navigate to `localhost:3000/demo`
+
+## WebGL regression tests
+
+Run `npm run test:server` and open [the test page](http://127.0.0.1:8738/test/) in a browser with WebGL2 and floating-point render targets. The tests run the production shaders on a small non-cubic grid. They check trilinear scatter, occupied cells, particle interpolation, wall flux, pressure residual and final fluid divergence in all three solver modes. They also check both advection paths and the preservation of uniform motion at four alignments. Readbacks are confined to the tests and debug views.

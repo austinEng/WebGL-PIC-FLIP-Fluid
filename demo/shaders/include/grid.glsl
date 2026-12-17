@@ -20,7 +20,7 @@ vec2 XYZtoUV(ivec3 idx, int texLength, ivec3 count) {
     int i = toFlat(idx, count);
     int v = i / texLength;
     int u = i - v * texLength;
-    return (vec2(u, v) + 0.01) / float(texLength);
+    return (vec2(u, v) + 0.5) / float(texLength);
 }
 
 vec4 gridAt(sampler2D grid, ivec3 idx, ivec3 count, int texLength) {
@@ -59,12 +59,17 @@ vec3 positionOf(ivec3 idx, vec3 min, float cellSize) {
     return vec3(idx)*cellSize + min;
 }
 
+// Scatter and gather must clamp to the same staggered face lattice.
+vec3 faceIndex(vec3 pos, vec3 min, vec3 offset, ivec3 count, float cellSize) {
+    vec3 fIdx = fractionalIndexOf(pos, min, cellSize) + offset;
+    return clamp(fIdx, vec3(0.0), vec3(count - 1) - ceil(abs(offset)));
+}
+
 vec4 gridInterpolate(sampler2D grid, vec3 pos, vec3 min, vec3 offset, ivec3 count, int texLength, float cellSize) {
     
-    vec3 fIdx = fractionalIndexOf(pos, min, cellSize) + offset;
-    fIdx = clamp(fIdx, vec3(0,0,0), fIdx);
-    vec3 l = clamp(floor(fIdx), vec3(0,0,0), vec3(count - 1));
-    vec3 U = clamp(ceil(fIdx), vec3(0,0,0), vec3(count - 1));
+    vec3 fIdx = faceIndex(pos, min, offset, count, cellSize);
+    vec3 l = floor(fIdx);
+    vec3 U = ceil(fIdx);
 
     vec4 lll = gridAt(grid, ivec3(l.x, l.y, l.z), count, texLength);
     vec4 llU = gridAt(grid, ivec3(l.x, l.y, U.z), count, texLength);
@@ -88,10 +93,9 @@ vec4 gridInterpolate(sampler2D grid, vec3 pos, vec3 min, vec3 offset, ivec3 coun
 
 float gridComponentInterpolate(sampler2D grid, vec3 pos, vec3 min, vec3 offset, ivec3 count, int texLength, float cellSize, int c) {
     
-    vec3 fIdx = fractionalIndexOf(pos, min, cellSize) + offset;
-    fIdx = clamp(fIdx, vec3(0,0,0), fIdx);
-    vec3 l = clamp(floor(fIdx), vec3(0,0,0), vec3(count - 1));
-    vec3 U = clamp(ceil(fIdx), vec3(0,0,0), vec3(count - 1));
+    vec3 fIdx = faceIndex(pos, min, offset, count, cellSize);
+    vec3 l = floor(fIdx);
+    vec3 U = ceil(fIdx);
 
     float lll = gridComponentAt(grid, ivec3(l.x, l.y, l.z), count, texLength, c);
     float llU = gridComponentAt(grid, ivec3(l.x, l.y, U.z), count, texLength, c);

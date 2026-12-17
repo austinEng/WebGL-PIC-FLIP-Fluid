@@ -1,7 +1,5 @@
 'use strict'
 
-import {vec3} from 'gl-matrix'
-
 export default function (gl) {
     const {getShader, addShaders, setupFramebufferTexture} = require('./util')(gl)
 
@@ -19,29 +17,6 @@ export default function (gl) {
 
     function Sim (grid, particles, solverSteps) {
 
-        var clearGridVelocity = (function() {
-            var prog = gl.createProgram()
-
-            var vs = getShader(require('./shaders/quad-vert.glsl'), gl.VERTEX_SHADER);
-            var fs = getShader(require('./shaders/clearVel-frag.glsl'), gl.FRAGMENT_SHADER);
-            addShaders(prog, [vs, fs]);
-
-            var v_pos = gl.getAttribLocation(prog, "v_pos")
-
-            return function() {
-                gl.viewport(0, 0, grid.textureLength, grid.textureLength)
-
-                gl.bindFramebuffer(gl.FRAMEBUFFER, grid.A.fbo)
-                gl.clear(gl.COLOR_BUFFER_BIT)
-
-                gl.bindFramebuffer(gl.FRAMEBUFFER, grid.B.fbo)
-                gl.clear(gl.COLOR_BUFFER_BIT)
-
-                gl.bindFramebuffer(gl.FRAMEBUFFER, grid.old.fbo)
-                gl.clear(gl.COLOR_BUFFER_BIT)
-            }
-        })()
-
         var projectToGrid = (function() {
             var prog = gl.createProgram()
 
@@ -50,13 +25,11 @@ export default function (gl) {
             addShaders(prog, [vs, fs]);
 
             var u_min = gl.getUniformLocation(prog, "u_min")
-            var u_offset = gl.getUniformLocation(prog, "u_offset")
             var u_count = gl.getUniformLocation(prog, "u_count")
             var u_goffset = gl.getUniformLocation(prog, "u_goffset")
             var u_cellSize = gl.getUniformLocation(prog, "u_cellSize")
             var u_texLength = gl.getUniformLocation(prog, "u_texLength")
             var u_g = gl.getUniformLocation(prog, "u_g")
-            var u_weights = gl.getUniformLocation(prog, "u_weights")
 
             var v_id = gl.getAttribLocation(prog, "v_id")
             var u_particles = gl.getUniformLocation(prog, "u_particles")
@@ -70,21 +43,14 @@ export default function (gl) {
             addShaders(progAvg, [vsAvg, fsAvg]);
 
             var v_pos = gl.getAttribLocation(progAvg, "v_pos")
-            var gU_old = gl.getUniformLocation(progAvg, "gU_old")
-            var u_counts = gl.getUniformLocation(progAvg, "u_counts")
-
-            var counts = {
-                tex: gl.createTexture(),
-                fbo: gl.createFramebuffer()
-            }
-
-            setupFramebufferTexture(counts.tex, counts.fbo, grid.textureLength, grid.textureLength, null)
+            var sums = ['u_sumX', 'u_sumY', 'u_sumZ'].map(name => gl.getUniformLocation(progAvg, name))
+            var scratch = {tex: gl.createTexture(), fbo: gl.createFramebuffer()}
+            setupFramebufferTexture(scratch.tex, scratch.fbo, grid.textureLength, grid.textureLength, null)
 
             return function() {
-
-                gl.bindFramebuffer(gl.FRAMEBUFFER, counts.fbo)
-                gl.clear(gl.COLOR_BUFFER_BIT)
-
+                // Each component packs (sum(w*v), sum(w)) in one pass. The old
+                // velocity texture is free until copyGrid snapshots the result.
+                var targets = [grid.B, scratch, grid.old]
                 gl.useProgram(prog)
 
                 gl.activeTexture(gl.TEXTURE0)
@@ -102,72 +68,37 @@ export default function (gl) {
                 gl.enableVertexAttribArray(v_id)
                 gl.vertexAttribPointer(v_id, 1, gl.FLOAT, false, 0, 0)
 
-                gl.bindFramebuffer(gl.FRAMEBUFFER, grid.B.fbo)
                 gl.viewport(0, 0, grid.textureLength, grid.textureLength)
-
                 gl.enable(gl.BLEND)
                 gl.blendFunc(gl.ONE, gl.ONE)
-                gl.uniform1i(u_weights, 0)
                 for (let g = 0; g < 3; ++g) {
-                    gl.uniform1i(u_g, g);
-                    var r = 1;
-                    for (let i = -r; i <= r; ++i) {
-                        for (let j = -r; j <= r; ++j) {
-                            for (let k = -r; k <= r; ++k) {
-                                gl.uniform3i(u_goffset, i,j,k);
+                    gl.bindFramebuffer(gl.FRAMEBUFFER, targets[g].fbo)
+                    gl.clear(gl.COLOR_BUFFER_BIT)
+                    gl.uniform1i(u_g, g)
+                    for (let i = 0; i <= 1; ++i) {
+                        for (let j = 0; j <= 1; ++j) {
+                            for (let k = 0; k <= 1; ++k) {
+                                gl.uniform3i(u_goffset, i, j, k)
                                 gl.drawArrays(gl.POINTS, 0, particles.length)
                             }
-                        }   
+                        }
                     }
                 }
-
-                gl.bindFramebuffer(gl.FRAMEBUFFER, counts.fbo)
-                gl.uniform1i(u_weights, 1)
-                for (let g = 0; g < 3; ++g) {
-                    gl.uniform1i(u_g, g);
-                    var r = 1;
-                    for (let i = -r; i <= r; ++i) {
-                        for (let j = -r; j <= r; ++j) {
-                            for (let k = -r; k <= r; ++k) {
-                                gl.uniform3i(u_goffset, i,j,k);
-                                gl.drawArrays(gl.POINTS, 0, particles.length)
-                            }
-                        }   
-                    }
-                }
-
                 gl.disable(gl.BLEND)
-
                 gl.disableVertexAttribArray(v_id)
 
-                grid.swap()
-
                 gl.useProgram(progAvg)
-                
-                gl.activeTexture(gl.TEXTURE0)
-                gl.bindTexture(gl.TEXTURE_2D, grid.A.tex)
-                gl.uniform1i(gU_old, 0)
-
-                gl.activeTexture(gl.TEXTURE1)
-                gl.bindTexture(gl.TEXTURE_2D, counts.tex)
-                gl.uniform1i(u_counts, 1)
-
-                gl.enableVertexAttribArray(v_pos)
-
+                gl.bindFramebuffer(gl.FRAMEBUFFER, grid.A.fbo)
+                for (let g = 0; g < 3; ++g) {
+                    gl.activeTexture(gl.TEXTURE0 + g)
+                    gl.bindTexture(gl.TEXTURE_2D, targets[g].tex)
+                    gl.uniform1i(sums[g], g)
+                }
                 gl.bindBuffer(gl.ARRAY_BUFFER, quad_vbo)
-                
                 gl.enableVertexAttribArray(v_pos)
                 gl.vertexAttribPointer(v_pos, 2, gl.FLOAT, false, 0, 0)
-                
-                gl.bindFramebuffer(gl.FRAMEBUFFER, grid.B.fbo)
-                gl.viewport(0, 0, grid.textureLength, grid.textureLength)
                 gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
-
                 gl.disableVertexAttribArray(v_pos)
-
-                grid.swap()
-
-                
             }
         })()
 
@@ -258,33 +189,11 @@ export default function (gl) {
             var u_count = gl.getUniformLocation(prog, "u_count")
             var u_cellSize = gl.getUniformLocation(prog, "u_cellSize")
             var u_texLength = gl.getUniformLocation(prog, "u_texLength")
-            var u_near = gl.getUniformLocation(prog, "u_near")
-
             var u_particles = gl.getUniformLocation(prog, "u_particles")
             var u_particleTexLength = gl.getUniformLocation(prog, "u_particleTexLength")
 
             var v_id = gl.getAttribLocation(prog, "v_id")
 
-
-            var prog2 = gl.createProgram()
-
-            var vs2 = getShader(require('./shaders/quad-vert.glsl'), gl.VERTEX_SHADER);
-            var fs2 = getShader(require('./shaders/mark-edge-frag.glsl'), gl.FRAGMENT_SHADER);
-            addShaders(prog2, [vs2, fs2]);
-
-            var v_pos = gl.getAttribLocation(prog2, "v_pos")
-            var u_texLength2 = gl.getUniformLocation(prog2, "u_texLength")
-            var u_count2 = gl.getUniformLocation(prog2, "u_count")
-            var u_cellSize2 = gl.getUniformLocation(prog2, "u_cellSize")
-
-            var pointCount = 6 * particles.length
-            var pointBuffer = gl.createBuffer()
-            gl.bindBuffer(gl.ARRAY_BUFFER, pointBuffer)
-            var data = new Float32Array(pointCount)
-            for (var i = 0; i < pointCount; ++i) { data[i] = i }
-            gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW)
-            gl.bindBuffer(gl.ARRAY_BUFFER, null)
-            
             return function() {
                 gl.useProgram(prog)
 
@@ -302,31 +211,12 @@ export default function (gl) {
                 gl.uniform3fv(u_min, grid.min)
                 gl.uniform3i(u_count, grid.count[0], grid.count[1], grid.count[2])
 
-                gl.bindBuffer(gl.ARRAY_BUFFER, pointBuffer)
+                // A pressure row belongs only to a cell containing a particle.
+                gl.bindBuffer(gl.ARRAY_BUFFER, particles.ids)
                 gl.enableVertexAttribArray(v_id)
                 gl.vertexAttribPointer(v_id, 1, gl.FLOAT, false, 0, 0)
-
-                gl.uniform1i(u_near, 1)
-                gl.drawArrays(gl.POINTS, 0, pointCount)
-                gl.uniform1i(u_near, 0)
                 gl.drawArrays(gl.POINTS, 0, particles.length)
-
                 gl.disableVertexAttribArray(v_id)
-
-
-                gl.useProgram(prog2)
-                
-                gl.uniform1i(u_texLength2, grid.textureLength)
-                gl.uniform3i(u_count2, grid.count[0], grid.count[1], grid.count[2])
-                gl.uniform1f(u_cellSize2, grid.cellSize)
-
-                gl.bindBuffer(gl.ARRAY_BUFFER, quad_vbo)
-                gl.enableVertexAttribArray(v_pos)
-                gl.vertexAttribPointer(v_pos, 2, gl.FLOAT, false, 0, 0)
-                
-                gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
-
-                gl.disableVertexAttribArray(v_pos)
             }
         })()
 
@@ -339,9 +229,6 @@ export default function (gl) {
 
             var v_pos = gl.getAttribLocation(prog, "v_pos")
             var u_texLength = gl.getUniformLocation(prog, "u_texLength")
-            var u_min = gl.getUniformLocation(prog, "u_min")
-            var u_max = gl.getUniformLocation(prog, "u_max")
-            var u_cellSize = gl.getUniformLocation(prog, "u_cellSize")
             var u_grid = gl.getUniformLocation(prog, "u_grid")
             var u_types = gl.getUniformLocation(prog, "u_types")
             var u_count = gl.getUniformLocation(prog, "u_count")
@@ -358,9 +245,6 @@ export default function (gl) {
                 gl.uniform1i(u_types, 1)
 
                 gl.uniform1i(u_texLength, grid.textureLength)
-                gl.uniform3fv(u_min, grid.min)
-                gl.uniform3fv(u_max, grid.max)
-                gl.uniform1f(u_cellSize, grid.cellSize)
                 gl.uniform3i(u_count, grid.count[0], grid.count[1], grid.count[2])
 
                 gl.bindFramebuffer(gl.FRAMEBUFFER, grid.B.fbo)
@@ -386,65 +270,7 @@ export default function (gl) {
                 fbo: gl.createFramebuffer()
             }
 
-            var tempTex2 = {
-                tex: gl.createTexture(),
-                fbo: gl.createFramebuffer()
-            }
-
             setupFramebufferTexture(tempTex.tex, tempTex.fbo, 2, 2, null)
-            setupFramebufferTexture(tempTex2.tex, tempTex2.fbo, 2, 2, null)
-
-            var q1 = {
-                tex: gl.createTexture(),
-                fbo: gl.createFramebuffer()
-            }
-
-            var q2 = {
-                tex: gl.createTexture(),
-                fbo: gl.createFramebuffer()
-            }
-
-            setupFramebufferTexture(q1.tex, q1.fbo, grid.textureLength, grid.textureLength, null)
-            setupFramebufferTexture(q2.tex, q2.fbo, grid.textureLength, grid.textureLength, null)
-
-            var alpha;
-            var beta;
-
-            var clearMatrices = (function() {
-                return function() {
-                    gl.clearColor(0,0,0,0)
-
-                    gl.bindFramebuffer(gl.FRAMEBUFFER, grid.P.fbo)
-                    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT)
-
-                    gl.bindFramebuffer(gl.FRAMEBUFFER, grid.div.fbo)
-                    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT)
-
-                    gl.bindFramebuffer(gl.FRAMEBUFFER, grid.MIC1.fbo)
-                    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT)
-
-                    gl.bindFramebuffer(gl.FRAMEBUFFER, grid.MIC2.fbo)
-                    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT)
-
-                    gl.bindFramebuffer(gl.FRAMEBUFFER, grid.PCG1.fbo)
-                    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT)
-
-                    gl.bindFramebuffer(gl.FRAMEBUFFER, grid.PCG2.fbo)
-                    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT)
-
-                    gl.bindFramebuffer(gl.FRAMEBUFFER, tempTex.fbo)
-                    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT)
-
-                    gl.bindFramebuffer(gl.FRAMEBUFFER, tempTex2.fbo)
-                    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT)
-
-                    gl.bindFramebuffer(gl.FRAMEBUFFER, q1.fbo)
-                    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT)
-
-                    gl.bindFramebuffer(gl.FRAMEBUFFER, q2.fbo)
-                    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT)
-                }
-            })()
 
             var buildA = (function() {
                 var prog = gl.createProgram()
@@ -481,56 +307,6 @@ export default function (gl) {
                     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
 
                     gl.disableVertexAttribArray(v_pos)
-                }
-            })()
-
-            var setupA = (function() {
-                var prog = gl.createProgram()
-                
-                var vs = getShader(require('./shaders/pressure-setupA-vert.glsl'), gl.VERTEX_SHADER);
-                var fs = getShader(require('./shaders/set-frag.glsl'), gl.FRAGMENT_SHADER);
-                addShaders(prog, [vs, fs]);
-
-                var u_count = gl.getUniformLocation(prog, "u_count")
-                var u_types = gl.getUniformLocation(prog, "u_types")
-                var u_texLength = gl.getUniformLocation(prog, "u_texLength")
-                var u_scale = gl.getUniformLocation(prog, "u_scale")
-                var v_id = gl.getAttribLocation(prog, "v_id")
-
-                var pointCount = 6*grid.count[0]*grid.count[1]*grid.count[2]
-                var pointBuffer = gl.createBuffer()
-                gl.bindBuffer(gl.ARRAY_BUFFER, pointBuffer)
-                var data = new Float32Array(pointCount)
-                for (var i = 0; i < pointCount; ++i) { data[i] = i }
-                gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW)
-                gl.bindBuffer(gl.ARRAY_BUFFER, null)
-
-                return function(t) {
-                    gl.useProgram(prog)
-
-                    gl.activeTexture(gl.TEXTURE0)
-                    gl.bindTexture(gl.TEXTURE_2D, grid.T.tex)
-                    gl.uniform1i(u_types, 0)
-                    gl.uniform1i(u_texLength, grid.textureLength)
-                    gl.uniform3i(u_count, grid.count[0], grid.count[1], grid.count[2])
-                    // gl.uniform1f(u_scale, 1.0 / (1*grid.cellSize*grid.cellSize))
-                    gl.uniform1f(u_scale, 1.0)
-                    // gl.uniform1f(u_scale, 1.0 / (1*grid.cellSize*grid.cellSize))
-
-                    gl.bindFramebuffer(gl.FRAMEBUFFER, grid.P.fbo)
-                    gl.clearColor(0,0,0,0)
-                    gl.clear(gl.COLOR_BUFFER_BIT)
-                    gl.viewport(0, 0, grid.textureLength, grid.textureLength)
-
-                    gl.enable(gl.BLEND)
-                    gl.blendFunc(gl.ONE, gl.ONE)
-                    gl.bindBuffer(gl.ARRAY_BUFFER, pointBuffer)
-                    gl.enableVertexAttribArray(v_id)
-                    gl.vertexAttribPointer(v_id, 1, gl.FLOAT, false, 0, 0)
-                    gl.drawArrays(gl.POINTS, 0, pointCount)
-                    gl.disableVertexAttribArray(v_id)
-                    gl.bindBuffer(gl.ARRAY_BUFFER, null)
-                    gl.disable(gl.BLEND)
                 }
             })()
 
@@ -583,227 +359,76 @@ export default function (gl) {
                 }
             })()
 
-            var precondition = (function() {
-                var prog = gl.createProgram();
-                var vs = getShader(require('./shaders/quad-vert.glsl'), gl.VERTEX_SHADER);
-                var fs = getShader(require('./shaders/pressure-precondition-frag.glsl'), gl.FRAGMENT_SHADER);
+            // Red-black IC(0) has no same-color dependencies for this stencil.
+            // Compute all inverse pivots once, then use two passes per application.
+            var buildIC = (function() {
+                var prog = gl.createProgram()
+                var vs = getShader(require('./shaders/quad-vert.glsl'), gl.VERTEX_SHADER)
+                var fs = getShader(require('./shaders/pressure-precondition-frag.glsl'), gl.FRAGMENT_SHADER)
                 addShaders(prog, [vs, fs])
-                
                 var v_pos = gl.getAttribLocation(prog, "v_pos")
-                var u_texLength = gl.getUniformLocation(prog, "u_texLength")
-                var u_count = gl.getUniformLocation(prog, "u_count")
                 var u_A = gl.getUniformLocation(prog, "u_A")
-                var u_Pre = gl.getUniformLocation(prog, "u_Pre")
-                var u_types = gl.getUniformLocation(prog, "u_types")
-                var u_iter = gl.getUniformLocation(prog, "u_iter")
-
+                var u_count = gl.getUniformLocation(prog, "u_count")
+                var u_texLength = gl.getUniformLocation(prog, "u_texLength")
                 return function() {
                     gl.useProgram(prog)
-
                     gl.activeTexture(gl.TEXTURE0)
                     gl.bindTexture(gl.TEXTURE_2D, grid.P.tex)
                     gl.uniform1i(u_A, 0)
-                    gl.activeTexture(gl.TEXTURE2)
-                    gl.bindTexture(gl.TEXTURE_2D, grid.T.tex)
-                    gl.uniform1i(u_types, 2)
-                    gl.uniform1i(u_texLength, grid.textureLength)
                     gl.uniform3i(u_count, grid.count[0], grid.count[1], grid.count[2])
-                    
+                    gl.uniform1i(u_texLength, grid.textureLength)
                     gl.bindFramebuffer(gl.FRAMEBUFFER, grid.MIC1.fbo)
-                    gl.clearColor(0,0,0,0)
-                    gl.clear(gl.COLOR_BUFFER_BIT)
                     gl.viewport(0, 0, grid.textureLength, grid.textureLength)
-
                     gl.bindBuffer(gl.ARRAY_BUFFER, quad_vbo)
-                
                     gl.enableVertexAttribArray(v_pos)
                     gl.vertexAttribPointer(v_pos, 2, gl.FLOAT, false, 0, 0)
-
-                    var N = Math.max(Math.max(grid.count[0], grid.count[1]), grid.count[2]);
-                    gl.activeTexture(gl.TEXTURE1)
-                    gl.uniform1i(u_Pre, 1)
-                    for (var i = 0; i < N; ++i) {
-                        var temp = grid.MIC1
-                        grid.MIC1 = grid.MIC2
-                        grid.MIC2 = temp
-
-                        gl.bindFramebuffer(gl.FRAMEBUFFER, grid.MIC1.fbo)
-                        gl.bindTexture(gl.TEXTURE_2D, grid.MIC2.tex)
-                        gl.uniform1i(u_iter, i)
-                        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
-                    }
-                    
+                    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
                     gl.disableVertexAttribArray(v_pos)
-
                 }
             })()
 
-            var IPPprecondition = (function() {
+            function makePreconditioner(source, matrixName, matrix) {
                 var prog = gl.createProgram()
-
-                var vs = getShader(require('./shaders/quad-vert.glsl'), gl.VERTEX_SHADER);
-                var fs = getShader(require('./shaders/pressure-ipp-frag.glsl'), gl.FRAGMENT_SHADER);
+                var vs = getShader(require('./shaders/quad-vert.glsl'), gl.VERTEX_SHADER)
+                var fs = getShader(source, gl.FRAGMENT_SHADER)
                 addShaders(prog, [vs, fs])
-
-                var u_texLength = gl.getUniformLocation(prog, "u_texLength")
-                var u_count = gl.getUniformLocation(prog, "u_count")
-                var u_A = gl.getUniformLocation(prog, "u_A")
-                var u_types = gl.getUniformLocation(prog, "u_types")
-                var u_pcg = gl.getUniformLocation(prog, "u_pcg")
-
-                var u_setS = gl.getUniformLocation(prog, "u_setS")
-                var u_step = gl.getUniformLocation(prog, "u_step")
-
                 var v_pos = gl.getAttribLocation(prog, "v_pos")
+                var u_matrix = gl.getUniformLocation(prog, matrixName)
+                var u_pcg = gl.getUniformLocation(prog, "u_pcg")
+                var u_step = gl.getUniformLocation(prog, "u_step")
+                var u_setS = gl.getUniformLocation(prog, "u_setS")
+                var u_count = gl.getUniformLocation(prog, "u_count")
+                var u_texLength = gl.getUniformLocation(prog, "u_texLength")
 
                 return function(setS) {
                     gl.useProgram(prog)
-
                     gl.activeTexture(gl.TEXTURE0)
-                    gl.bindTexture(gl.TEXTURE_2D, grid.P.tex)
-                    gl.uniform1i(u_A, 0)
-                    gl.activeTexture(gl.TEXTURE1)
-                    gl.bindTexture(gl.TEXTURE_2D, grid.T.tex)
-                    gl.uniform1i(u_types, 1)
-
+                    gl.bindTexture(gl.TEXTURE_2D, matrix.tex)
+                    gl.uniform1i(u_matrix, 0)
                     gl.uniform1i(u_setS, setS)
-                    
-                    gl.uniform1i(u_texLength, grid.textureLength)
                     gl.uniform3i(u_count, grid.count[0], grid.count[1], grid.count[2])
-
+                    gl.uniform1i(u_texLength, grid.textureLength)
+                    gl.viewport(0, 0, grid.textureLength, grid.textureLength)
                     gl.bindBuffer(gl.ARRAY_BUFFER, quad_vbo)
-                
                     gl.enableVertexAttribArray(v_pos)
                     gl.vertexAttribPointer(v_pos, 2, gl.FLOAT, false, 0, 0)
-                    gl.viewport(0, 0, grid.textureLength, grid.textureLength)
-
-                    gl.activeTexture(gl.TEXTURE2)
-                    gl.uniform1i(u_pcg, 2)
-
-                    var temp
-
-                    temp = grid.PCG1
-                    grid.PCG1 = grid.PCG2
-                    grid.PCG2 = temp
-
-                    gl.uniform1i(u_step, 0)
-                    gl.uniform1i(u_setS, 0)
-                    gl.bindFramebuffer(gl.FRAMEBUFFER, grid.PCG1.fbo)
-                    gl.bindTexture(gl.TEXTURE_2D, grid.PCG2.tex)
-                    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
-
-                    temp = grid.PCG1
-                    grid.PCG1 = grid.PCG2
-                    grid.PCG2 = temp
-
-                    gl.uniform1i(u_step, 1)
-                    gl.uniform1i(u_setS, 1)
-                    gl.bindFramebuffer(gl.FRAMEBUFFER, grid.PCG1.fbo)
-                    gl.bindTexture(gl.TEXTURE_2D, grid.PCG2.tex)
-                    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
-
-                    gl.disableVertexAttribArray(v_pos)
-                }
-            })()
-
-            var preconditionZ = (function() {
-                
-                var prog = gl.createProgram();
-                var vs = getShader(require('./shaders/quad-vert.glsl'), gl.VERTEX_SHADER);
-                var fs = getShader(require('./shaders/pressure-preconditionz-frag.glsl'), gl.FRAGMENT_SHADER);
-                addShaders(prog, [vs, fs])
-
-                var v_pos = gl.getAttribLocation(prog, "v_pos")
-                var u_texLength = gl.getUniformLocation(prog, "u_texLength")
-                var u_count = gl.getUniformLocation(prog, "u_count")
-                var u_A = gl.getUniformLocation(prog, "u_A")
-                var u_types = gl.getUniformLocation(prog, "u_types")
-                var u_pre = gl.getUniformLocation(prog, "u_pre")
-                var u_pcg = gl.getUniformLocation(prog, "u_pcg")
-                var u_q = gl.getUniformLocation(prog, "u_q")
-                var u_setS = gl.getUniformLocation(prog, "u_setS")
-                var u_iter = gl.getUniformLocation(prog, "u_iter")
-                var u_step = gl.getUniformLocation(prog, "u_step")
-
-                return function(setS) {
-
-                    gl.bindFramebuffer(gl.FRAMEBUFFER, q1.fbo)
-                    gl.clear(gl.COLOR_BUFFER_BIT)
-                    gl.bindFramebuffer(gl.FRAMEBUFFER, q2.fbo)
-                    gl.clear(gl.COLOR_BUFFER_BIT)
-
-                    gl.useProgram(prog)
-
-                    gl.activeTexture(gl.TEXTURE0)
-                    gl.bindTexture(gl.TEXTURE_2D, grid.P.tex)
-                    gl.uniform1i(u_A, 0)
                     gl.activeTexture(gl.TEXTURE1)
-                    gl.bindTexture(gl.TEXTURE_2D, grid.MIC1.tex)
-                    gl.uniform1i(u_pre, 1)
-                    gl.activeTexture(gl.TEXTURE3)
-                    gl.bindTexture(gl.TEXTURE_2D, grid.T.tex)
-                    gl.uniform1i(u_types, 3)
-                    gl.uniform1i(u_setS, setS)
-
-                    gl.uniform1i(u_texLength, grid.textureLength)
-                    gl.uniform3i(u_count, grid.count[0], grid.count[1], grid.count[2])
-
-                    gl.bindBuffer(gl.ARRAY_BUFFER, quad_vbo)
-                
-                    gl.enableVertexAttribArray(v_pos)
-                    gl.vertexAttribPointer(v_pos, 2, gl.FLOAT, false, 0, 0)
-                    gl.viewport(0, 0, grid.textureLength, grid.textureLength)
-
-                    var temp
-
-                    var N = Math.max(Math.max(grid.count[0], grid.count[1]), grid.count[2]);
-                    gl.activeTexture(gl.TEXTURE2)
-                    gl.bindTexture(gl.TEXTURE_2D, grid.PCG1.tex)
-                    gl.uniform1i(u_pcg, 2)
-
-                    gl.uniform1i(u_step, 0)
-                    gl.activeTexture(gl.TEXTURE4)
-                    gl.uniform1i(u_q, 4)
-                    for (var i = 0; i < N; ++i) {
-                        temp = q1
-                        q1 = q2
-                        q2 = temp
-
-                        gl.bindFramebuffer(gl.FRAMEBUFFER, q1.fbo)
-                        gl.bindTexture(gl.TEXTURE_2D, q2.tex)
-                        gl.uniform1i(u_iter, i)
+                    gl.uniform1i(u_pcg, 1)
+                    for (let pass = 0; pass < 2; ++pass) {
+                        gl.uniform1i(u_step, pass)
+                        gl.bindTexture(gl.TEXTURE_2D, grid.PCG1.tex)
+                        gl.bindFramebuffer(gl.FRAMEBUFFER, grid.PCG2.fbo)
                         gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
-
-                        // var buf = new Float32Array(grid.textureLength*grid.textureLength*4)
-                        // gl.readPixels(0,0,grid.textureLength, grid.textureLength, gl.RGBA, gl.FLOAT, buf)
-                        // buf = buf.filter(val => val != 0);
-                        // console.log(i, buf)
-                        
-                    }
-
-                    gl.bindTexture(gl.TEXTURE_2D, q1.tex)
-
-                    gl.uniform1i(u_step, 1)
-                    gl.activeTexture(gl.TEXTURE2)
-                    for (var i = N-1; i >= 0; --i) {
-                        temp = grid.PCG1
+                        var temp = grid.PCG1
                         grid.PCG1 = grid.PCG2
                         grid.PCG2 = temp
-
-                        gl.bindFramebuffer(gl.FRAMEBUFFER, grid.PCG1.fbo)
-                        gl.bindTexture(gl.TEXTURE_2D, grid.PCG2.tex)
-                        gl.uniform1i(u_iter, i)
-                        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
-
-                        // var buf = new Float32Array(grid.textureLength*grid.textureLength*4)
-                        // gl.readPixels(0,0,grid.textureLength, grid.textureLength, gl.RGBA, gl.FLOAT, buf)
-                        // buf = buf.filter((val, idx) => val > 0 && idx - 4*Math.floor(idx / 4) == 2);
-                        // console.log(i, buf)
                     }
-
                     gl.disableVertexAttribArray(v_pos)
                 }
-            })()
+            }
+
+            var IPPprecondition = makePreconditioner(require('./shaders/pressure-ipp-frag.glsl'), 'u_A', grid.P)
+            var preconditionZ = makePreconditioner(require('./shaders/pressure-preconditionz-frag.glsl'), 'u_pre', grid.MIC1)
 
             var computeSigma = (function() {
                 var prog = gl.createProgram()
@@ -827,7 +452,7 @@ export default function (gl) {
                 gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW)
                 gl.bindBuffer(gl.ARRAY_BUFFER, null)
 
-                return function(useNew, isPreconditioned) {
+                return function(sigmaRow, isPreconditioned) {
                     gl.useProgram(prog)
 
                     gl.activeTexture(gl.TEXTURE0)
@@ -840,14 +465,9 @@ export default function (gl) {
 
                     gl.bindFramebuffer(gl.FRAMEBUFFER, tempTex.fbo)
                     gl.enable(gl.SCISSOR_TEST)
-                    if (useNew) {
-                        gl.viewport(0,1,1,1)
-                        gl.scissor(0,1,1,1)
-                    } else {
-                        gl.viewport(0,0,1,1)
-                        gl.scissor(0,0,1,1)
-                    }
-                    
+                    gl.viewport(0, sigmaRow, 1, 1)
+                    gl.scissor(0, sigmaRow, 1, 1)
+
                     gl.clearColor(0,0,0,0)
                     gl.clear(gl.COLOR_BUFFER_BIT)
                     
@@ -878,7 +498,6 @@ export default function (gl) {
                 addShaders(prog, [vs, fs]);
 
                 var u_A = gl.getUniformLocation(prog, "u_A")
-                var u_types = gl.getUniformLocation(prog, "u_types")
                 var u_pcg = gl.getUniformLocation(prog, "u_pcg")
                 var u_count = gl.getUniformLocation(prog, "u_count")
                 var u_texLength = gl.getUniformLocation(prog, "u_texLength")
@@ -893,9 +512,6 @@ export default function (gl) {
                     grid.PCG1 = grid.PCG2
                     grid.PCG2 = temp
                     
-                    gl.activeTexture(gl.TEXTURE0)
-                    gl.bindTexture(gl.TEXTURE_2D, grid.T.tex)
-                    gl.uniform1i(u_types, 0);
                     gl.activeTexture(gl.TEXTURE1)
                     gl.bindTexture(gl.TEXTURE_2D, grid.PCG2.tex)
                     gl.uniform1i(u_pcg, 1);
@@ -915,121 +531,6 @@ export default function (gl) {
                     gl.viewport(0, 0, grid.textureLength, grid.textureLength)
                     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
                     gl.disableVertexAttribArray(v_pos)
-                }
-            })()
-
-            var clearZ = (function() {
-                var progClear = gl.createProgram()
-                var vsClear = getShader(require('./shaders/quad-vert.glsl'), gl.VERTEX_SHADER);
-                var fsClear = getShader(require('./shaders/pressure-clearZ-frag.glsl'), gl.FRAGMENT_SHADER);
-                addShaders(progClear, [vsClear, fsClear]);
-                var u_pcgClear = gl.getUniformLocation(progClear, "u_pcg")
-                var v_posClear = gl.getAttribLocation(progClear, "v_pos")
-
-                return function() {
-                    var temp = grid.PCG1
-                    grid.PCG1 = grid.PCG2
-                    grid.PCG2 = temp
-
-                    gl.useProgram(progClear)
-                    gl.activeTexture(gl.TEXTURE0)
-                    gl.bindTexture(gl.TEXTURE_2D, grid.PCG2.tex)
-                    gl.uniform1i(u_pcgClear, 0);
-                    gl.bindBuffer(gl.ARRAY_BUFFER, quad_vbo)
-                    gl.enableVertexAttribArray(v_posClear)
-                    gl.vertexAttribPointer(v_posClear, 2, gl.FLOAT, false, 0, 0)
-                    gl.viewport(0, 0, grid.textureLength, grid.textureLength)
-                    gl.bindFramebuffer(gl.FRAMEBUFFER, grid.PCG1.fbo)
-                    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
-                    gl.disableVertexAttribArray(v_posClear)
-                }
-            })()
-
-            var setZ = (function() {
-
-                var progClear = gl.createProgram()
-                var vsClear = getShader(require('./shaders/quad-vert.glsl'), gl.VERTEX_SHADER);
-                var fsClear = getShader(require('./shaders/pressure-clearZ-frag.glsl'), gl.FRAGMENT_SHADER);
-                addShaders(progClear, [vsClear, fsClear]);
-                var u_pcgClear = gl.getUniformLocation(progClear, "u_pcg")
-                var v_posClear = gl.getAttribLocation(progClear, "v_pos")
-
-                var prog = gl.createProgram()
-
-                var vs = getShader(require('./shaders/pressure-applyA-vert.glsl'), gl.VERTEX_SHADER);
-                var fs = getShader(require('./shaders/set-frag.glsl'), gl.FRAGMENT_SHADER);
-                addShaders(prog, [vs, fs]);
-
-                var u_A = gl.getUniformLocation(prog, "u_A")
-                var u_pcg = gl.getUniformLocation(prog, "u_pcg")
-                var u_count = gl.getUniformLocation(prog, "u_count")
-                var u_texLength = gl.getUniformLocation(prog, "u_texLength")
-                var u_scale = gl.getUniformLocation(prog, "u_scale")
-
-                var v_id = gl.getAttribLocation(prog, "v_id")
-
-                var pointCount = 7*grid.count[0]*grid.count[1]*grid.count[2]
-                var pointBuffer = gl.createBuffer()
-                gl.bindBuffer(gl.ARRAY_BUFFER, pointBuffer)
-                var data = new Float32Array(pointCount)
-                for (var i = 0; i < pointCount; ++i) { data[i] = i }
-                gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW)
-                gl.bindBuffer(gl.ARRAY_BUFFER, null)
-
-                return function() {
-                    var temp;
-
-                    temp = grid.PCG1
-                    grid.PCG1 = grid.PCG2
-                    grid.PCG2 = temp
-
-                    gl.useProgram(progClear)
-                    gl.activeTexture(gl.TEXTURE0)
-                    gl.bindTexture(gl.TEXTURE_2D, grid.PCG2.tex)
-                    gl.uniform1i(u_pcgClear, 0);
-                    gl.bindBuffer(gl.ARRAY_BUFFER, quad_vbo)
-                    gl.enableVertexAttribArray(v_posClear)
-                    gl.vertexAttribPointer(v_posClear, 2, gl.FLOAT, false, 0, 0)
-                    gl.viewport(0, 0, grid.textureLength, grid.textureLength)
-                    gl.bindFramebuffer(gl.FRAMEBUFFER, grid.PCG1.fbo)
-                    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
-                    gl.disableVertexAttribArray(v_posClear)
-
-
-                    gl.useProgram(prog)
-
-                    temp = grid.PCG1
-                    grid.PCG1 = grid.PCG2
-                    grid.PCG2 = temp
-
-                    gl.activeTexture(gl.TEXTURE0)
-                    gl.bindTexture(gl.TEXTURE_2D, grid.P.tex)
-                    gl.uniform1i(u_A, 0);
-                    gl.activeTexture(gl.TEXTURE1)
-                    gl.bindTexture(gl.TEXTURE_2D, grid.PCG2.tex)
-                    gl.uniform1i(u_pcg, 1);
-
-                    gl.uniform1i(u_texLength, grid.textureLength)
-                    gl.uniform3i(u_count, grid.count[0], grid.count[1], grid.count[2])
-
-                    gl.bindFramebuffer(gl.FRAMEBUFFER, grid.PCG1.fbo)
-                    gl.viewport(0, 0, grid.textureLength, grid.textureLength)
-
-                    gl.uniform1f(u_scale, 1 / (grid.cellSize * grid.cellSize))
-
-                    // gl.clearColor(0,0,0,0)
-                    // gl.clear(gl.COLOR_BUFFER_BIT)
-
-                    gl.enable(gl.BLEND)
-                    gl.blendFunc(gl.ONE, gl.ONE)
-                    gl.bindBuffer(gl.ARRAY_BUFFER, pointBuffer)
-                    gl.enableVertexAttribArray(v_id)
-                    gl.vertexAttribPointer(v_id, 1, gl.FLOAT, false, 0, 0)
-                    gl.drawArrays(gl.POINTS, 0, pointCount)
-                    gl.disableVertexAttribArray(v_id)
-                    gl.bindBuffer(gl.ARRAY_BUFFER, null)
-                    gl.disable(gl.BLEND)
-
                 }
             })()
 
@@ -1098,14 +599,12 @@ export default function (gl) {
                 addShaders(prog, [vs, fs])
 
                 var v_pos = gl.getAttribLocation(prog, "v_pos")
-                var u_texLength = gl.getUniformLocation(prog, "u_texLength")
-                var u_count = gl.getUniformLocation(prog, "u_count")
 
                 var u_pcg = gl.getUniformLocation(prog, "u_pcg")
                 var u_const = gl.getUniformLocation(prog, "u_const")
-                var u_alpha = gl.getUniformLocation(prog, "u_alpha")
+                var u_sigmaRow = gl.getUniformLocation(prog, "u_sigmaRow")
 
-                return function() {
+                return function(sigmaRow) {
                     gl.useProgram(prog)
 
                     var temp = grid.PCG1
@@ -1120,7 +619,7 @@ export default function (gl) {
                     gl.bindTexture(gl.TEXTURE_2D, tempTex.tex)
                     gl.uniform1i(u_const, 1)
 
-                    // gl.uniform1f(u_alpha, alpha)
+                    gl.uniform1f(u_sigmaRow, sigmaRow)
 
                     gl.bindFramebuffer(gl.FRAMEBUFFER, grid.PCG1.fbo)
 
@@ -1137,59 +636,6 @@ export default function (gl) {
                 }
             })()
 
-            var recomputeResidual = (function() {
-                
-                var prog = gl.createProgram()
-
-                var vs = getShader(require('./shaders/quad-vert.glsl'), gl.VERTEX_SHADER);
-                var fs = getShader(require('./shaders/pressure-recomputeResidual-frag.glsl'), gl.FRAGMENT_SHADER);
-                addShaders(prog, [vs, fs]);
-
-                var u_A = gl.getUniformLocation(prog, "u_A")
-                var u_types = gl.getUniformLocation(prog, "u_types")
-                var u_pcg = gl.getUniformLocation(prog, "u_pcg")
-                var u_div = gl.getUniformLocation(prog, "u_div")
-                var u_count = gl.getUniformLocation(prog, "u_count")
-                var u_texLength = gl.getUniformLocation(prog, "u_texLength")
-                var u_scale = gl.getUniformLocation(prog, "u_scale")
-
-                var v_pos = gl.getAttribLocation(prog, "v_pos")
-
-                return function() {
-                    gl.useProgram(prog)
-
-                    var temp = grid.PCG1
-                    grid.PCG1 = grid.PCG2
-                    grid.PCG2 = temp
-                    
-                    gl.activeTexture(gl.TEXTURE0)
-                    gl.bindTexture(gl.TEXTURE_2D, grid.T.tex)
-                    gl.uniform1i(u_types, 0);
-                    gl.activeTexture(gl.TEXTURE1)
-                    gl.bindTexture(gl.TEXTURE_2D, grid.PCG2.tex)
-                    gl.uniform1i(u_pcg, 1);
-                    gl.activeTexture(gl.TEXTURE2)
-                    gl.bindTexture(gl.TEXTURE_2D, grid.P.tex)
-                    gl.uniform1i(u_A, 2);
-                    gl.activeTexture(gl.TEXTURE3)
-                    gl.bindTexture(gl.TEXTURE_2D, grid.div.tex)
-                    gl.uniform1i(u_div, 3);
-
-                    gl.uniform1f(u_scale, 1 / (grid.cellSize * grid.cellSize))
-
-                    gl.uniform1i(u_texLength, grid.textureLength)
-                    gl.uniform3i(u_count, grid.count[0], grid.count[1], grid.count[2])
-
-                    gl.bindBuffer(gl.ARRAY_BUFFER, quad_vbo)
-                    gl.enableVertexAttribArray(v_pos)
-                    gl.vertexAttribPointer(v_pos, 2, gl.FLOAT, false, 0, 0)
-                    gl.bindFramebuffer(gl.FRAMEBUFFER, grid.PCG1.fbo)
-                    gl.viewport(0, 0, grid.textureLength, grid.textureLength)
-                    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
-                    gl.disableVertexAttribArray(v_pos)
-                }
-            })
-
             var updateSearch = (function() {
                 var prog = gl.createProgram();
                 var vs = getShader(require('./shaders/quad-vert.glsl'), gl.VERTEX_SHADER);
@@ -1197,14 +643,13 @@ export default function (gl) {
                 addShaders(prog, [vs, fs])
 
                 var v_pos = gl.getAttribLocation(prog, "v_pos")
-                var u_texLength = gl.getUniformLocation(prog, "u_texLength")
-                var u_count = gl.getUniformLocation(prog, "u_count")
 
                 var u_pcg = gl.getUniformLocation(prog, "u_pcg")
                 var u_const = gl.getUniformLocation(prog, "u_const")
-                var u_beta = gl.getUniformLocation(prog, "u_beta")
+                var u_sigmaRow = gl.getUniformLocation(prog, "u_sigmaRow")
+                var u_preconditioned = gl.getUniformLocation(prog, "u_preconditioned")
 
-                return function() {
+                return function(sigmaRow, preconditioned) {
                     gl.useProgram(prog)
 
                     var temp = grid.PCG1
@@ -1219,7 +664,8 @@ export default function (gl) {
                     gl.bindTexture(gl.TEXTURE_2D, tempTex.tex)
                     gl.uniform1i(u_const, 1)
 
-                    // gl.uniform1f(u_beta, beta)
+                    gl.uniform1f(u_sigmaRow, sigmaRow)
+                    gl.uniform1i(u_preconditioned, preconditioned)
 
                     gl.bindFramebuffer(gl.FRAMEBUFFER, grid.PCG1.fbo)
 
@@ -1285,54 +731,28 @@ export default function (gl) {
             })()
 
             return function(t, settings) {
-                clearMatrices()
-                // setupA(t)
                 buildA()
                 setupb()
 
+                var apply = settings.ipp ? IPPprecondition : preconditionZ
                 if (settings.precondition) {
-                    if (settings.ipp) {
-                        IPPprecondition(true) // set z = P-1 r, s = z
-                    } else {
-                        precondition()
-                        preconditionZ(true)
-                    }
+                    if (!settings.ipp) buildIC()
+                    apply(true)
                 }
-                
-                var buf = new Float32Array(4*grid.textureLength*grid.textureLength)
 
+                // One row holds dot(r, z) for the current iteration, the other for
+                // the next. All matrix and preconditioner passes overwrite z.
+                var sigmaRow = 0
+                computeSigma(sigmaRow, settings.precondition)
                 for (var i = 0; i < solverSteps; ++i) {
-                    
-                    computeSigma(false, settings.precondition) // compute z dot r
-
-                    clearZ()
-                    computeAs() // set z = As 
-                    computeAlpha() // compute z dot s
-
-                    updateGuess()
-
-                    if (settings.precondition) {
-                        clearZ()
-                        if (settings.ipp) {
-                            IPPprecondition(false)
-                        } else {
-                            preconditionZ(false)
-                        }
-                        
-                    }
-                    computeSigma(true, settings.precondition)
-
-                    updateSearch()
+                    computeAs()
+                    computeAlpha()
+                    updateGuess(sigmaRow)
+                    if (settings.precondition) apply(false)
+                    computeSigma(1 - sigmaRow, settings.precondition)
+                    updateSearch(sigmaRow, settings.precondition)
+                    sigmaRow = 1 - sigmaRow
                 }
-
-                // var max = 0.0;
-                // gl.bindFramebuffer(gl.FRAMEBUFFER, grid.PCG1.fbo)
-                // gl.readPixels(0,0,grid.textureLength,grid.textureLength,gl.RGBA, gl.FLOAT, buf)
-                // for (var j = 0; j < grid.count[0]*grid.count[1]*grid.count[2]; ++j) {
-                //     var val = Math.abs(buf[4*j + 1]);
-                //     if (val > max) max = val;
-                // }
-                // console.log(i, 'error:', max)
 
                 velocityUpdate(t)
             }
@@ -1347,16 +767,16 @@ export default function (gl) {
 
             var v_pos = gl.getAttribLocation(prog, "v_pos")
             var u_texLength = gl.getUniformLocation(prog, "u_texLength")
-            var u_cellSize = gl.getUniformLocation(prog, "u_cellSize")
+            var u_first = gl.getUniformLocation(prog, "u_first")
+            var u_extend = gl.getUniformLocation(prog, "u_extend")
             var u_grid = gl.getUniformLocation(prog, "u_grid")
             var u_types = gl.getUniformLocation(prog, "u_types")
             var u_count = gl.getUniformLocation(prog, "u_count")
 
-            return function() {
+            return function(layers) {
                 gl.useProgram(prog);
+                gl.uniform1i(u_extend, layers > 1)
 
-                gl.activeTexture(gl.TEXTURE0)
-                gl.bindTexture(gl.TEXTURE_2D, grid.A.tex)
                 gl.uniform1i(u_grid, 0)
 
                 gl.activeTexture(gl.TEXTURE1)
@@ -1364,25 +784,27 @@ export default function (gl) {
                 gl.uniform1i(u_types, 1)
 
                 gl.uniform1i(u_texLength, grid.textureLength)
-                gl.uniform1f(u_cellSize, grid.cellSize)
                 gl.uniform3i(u_count, grid.count[0], grid.count[1], grid.count[2])
 
-                gl.bindFramebuffer(gl.FRAMEBUFFER, grid.B.fbo)
                 gl.viewport(0, 0, grid.textureLength, grid.textureLength)
 
                 gl.bindBuffer(gl.ARRAY_BUFFER, quad_vbo)
                 
                 gl.enableVertexAttribArray(v_pos)
                 gl.vertexAttribPointer(v_pos, 2, gl.FLOAT, false, 0, 0)
-                gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
+                gl.activeTexture(gl.TEXTURE0)
+                for (let layer = 0; layer < layers; ++layer) {
+                    gl.uniform1i(u_first, layer === 0)
+                    gl.bindTexture(gl.TEXTURE_2D, grid.A.tex)
+                    gl.bindFramebuffer(gl.FRAMEBUFFER, grid.B.fbo)
+                    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
+                    grid.swap()
+                }
                 gl.disableVertexAttribArray(v_pos)
-
-                grid.swap()
-
             }
         })()
 
-        var updateVelocities = (function() {
+        var updateParticles = (function() {
             var prog = gl.createProgram()
 
             var vs = getShader(require('./shaders/updateVel-vert.glsl'), gl.VERTEX_SHADER);
@@ -1394,13 +816,14 @@ export default function (gl) {
             var u_particles = gl.getUniformLocation(prog, "u_particles")
             var u_particleTexLength = gl.getUniformLocation(prog, "u_particleTexLength")
             var u_gridTexLength = gl.getUniformLocation(prog, "u_gridTexLength")
-            var u_copy = gl.getUniformLocation(prog, "u_copy")
+            var u_max = gl.getUniformLocation(prog, "u_max")
             
             var u_min = gl.getUniformLocation(prog, "u_min")
             var u_cellSize = gl.getUniformLocation(prog, "u_cellSize")
             var u_count = gl.getUniformLocation(prog, "u_count")
             var u_t = gl.getUniformLocation(prog, "u_t")
             var u_smooth = gl.getUniformLocation(prog, "u_smooth")
+            var u_midpoint = gl.getUniformLocation(prog, "u_midpoint")
 
             var v_id = gl.getAttribLocation(prog, "v_id")
 
@@ -1412,7 +835,7 @@ export default function (gl) {
             gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW)
             gl.bindBuffer(gl.ARRAY_BUFFER, null)
 
-            return function(t, smooth) {
+            return function(t, settings) {
                 gl.useProgram(prog)
                 
                 gl.bindFramebuffer(gl.FRAMEBUFFER, particles.B.fbo)
@@ -1430,11 +853,13 @@ export default function (gl) {
                 gl.bindTexture(gl.TEXTURE_2D, grid.old.tex)
                 gl.uniform1i(u_gOld, 2)
 
-                gl.uniform1f(u_smooth, smooth)
+                gl.uniform1f(u_smooth, settings.smooth / 100)
+                gl.uniform1i(u_midpoint, !!settings.midpoint)
 
                 gl.uniform1i(u_particleTexLength, particles.textureLength)
                 gl.uniform1i(u_gridTexLength, grid.textureLength)
                 gl.uniform3fv(u_min, grid.min)
+                gl.uniform3fv(u_max, grid.max)
                 gl.uniform3i(u_count, grid.count[0], grid.count[1], grid.count[2])
                 gl.uniform1f(u_cellSize, grid.cellSize)
                 gl.uniform1f(u_t, t);
@@ -1455,72 +880,19 @@ export default function (gl) {
             }
         })()
 
-        var updatePositions = (function() {
-            var prog = gl.createProgram()
-
-            var vs = getShader(require('./shaders/advect-vert.glsl'), gl.VERTEX_SHADER);
-            var fs = getShader(require('./shaders/advect-frag.glsl'), gl.FRAGMENT_SHADER);
-            addShaders(prog, [vs, fs]);
-
-            var v_id = gl.getAttribLocation(prog, "v_id")
-            var u_particles = gl.getUniformLocation(prog, "u_particles")
-            var u_particleTexLength = gl.getUniformLocation(prog, "u_particleTexLength")
-            var u_t = gl.getUniformLocation(prog, "u_t")
-            var u_min = gl.getUniformLocation(prog, "u_min")
-            var u_max = gl.getUniformLocation(prog, "u_max")
-            // var u_offset = gl.getUniformLocation(prog, "u_offset")
-
-            var pointCount = 2*particles.length
-            var pointBuffer = gl.createBuffer()
-            gl.bindBuffer(gl.ARRAY_BUFFER, pointBuffer)
-            var data = new Float32Array(pointCount)
-            for (var i = 0; i < pointCount; ++i) { data[i] = i }
-            gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW)
-            gl.bindBuffer(gl.ARRAY_BUFFER, null)
-
-            return function(t) {
-                gl.useProgram(prog)
-
-                gl.bindFramebuffer(gl.FRAMEBUFFER, particles.B.fbo)
-                gl.viewport(0, 0, particles.textureLength, particles.textureLength)
-
-                gl.activeTexture(gl.TEXTURE0)
-                gl.bindTexture(gl.TEXTURE_2D, particles.A.tex)
-                gl.uniform1i(u_particles, 0)
-
-                gl.uniform1f(u_t, t)
-                gl.uniform3fv(u_min, grid.min)
-                gl.uniform3fv(u_max, grid.max)
-                gl.uniform1i(u_particleTexLength, particles.textureLength)
-                // gl.uniform1f(u_offset, grid.cellSize)
-
-                gl.bindBuffer(gl.ARRAY_BUFFER, pointBuffer)
-                gl.enableVertexAttribArray(v_id)
-                gl.vertexAttribPointer(v_id, 1, gl.FLOAT, false, 0, 0)
-
-                gl.drawArrays(gl.POINTS, 0, pointCount)
-
-                gl.disableVertexAttribArray(v_id)
-                gl.bindBuffer(gl.ARRAY_BUFFER, null)
-                gl.bindTexture(gl.TEXTURE_2D, null)
-                gl.bindFramebuffer(gl.FRAMEBUFFER, null)
-
-                particles.swap()
-            }
-        })()
-
         return {
             step: function(t, settings) {
                 gl.clearColor(0, 0, 0, 0.0);
                 gl.disable(gl.DEPTH_TEST)
 
-                clearGridVelocity()
-                
                 projectToGrid();
 
-                copyGrid()
+                markCells()
 
-                markCells();
+                // Extend both snapshots with the same face stencil. A particle
+                // can sample air up to two transverse cells from its own cell.
+                if (settings.midpoint) extrapolateVelocity(2)
+                copyGrid()
 
                 gravityUpdate(t);
 
@@ -1528,13 +900,10 @@ export default function (gl) {
 
                 pressureSolve(t, settings);
 
-                extrapolateVelocity();
+                // Reserve two more layers for sampling the RK2 midpoint.
+                extrapolateVelocity(settings.midpoint ? 4 : 1)
 
-                enforceBoundary();
-
-                updateVelocities(t, settings.smooth / 100);
-
-                updatePositions(t);
+                updateParticles(t, settings)
 
             },
             shouldUpdate: false
