@@ -42,7 +42,7 @@
 /************************************************************************/
 /******/ ([
 /* 0 */
-/***/ function(module, exports, __webpack_require__) {
+/***/ (function(module, exports, __webpack_require__) {
 
 	'use strict';
 	
@@ -54,27 +54,27 @@
 	
 	var _grid2 = _interopRequireDefault(_grid);
 	
-	var _bound = __webpack_require__(14);
+	var _bound = __webpack_require__(5);
 	
 	var _bound2 = _interopRequireDefault(_bound);
 	
-	var _renderer = __webpack_require__(15);
+	var _renderer = __webpack_require__(6);
 	
 	var _renderer2 = _interopRequireDefault(_renderer);
 	
-	var _loop = __webpack_require__(18);
+	var _loop = __webpack_require__(9);
 	
 	var _loop2 = _interopRequireDefault(_loop);
 	
-	var _painter = __webpack_require__(20);
+	var _painter = __webpack_require__(11);
 	
 	var _painter2 = _interopRequireDefault(_painter);
 	
-	var _sim = __webpack_require__(27);
+	var _sim = __webpack_require__(18);
 	
 	var _sim2 = _interopRequireDefault(_sim);
 	
-	var _datGui = __webpack_require__(60);
+	var _datGui = __webpack_require__(43);
 	
 	var _datGui2 = _interopRequireDefault(_datGui);
 	
@@ -195,7 +195,8 @@
 	  ipp: true,
 	  density: 100000, // particles per cubic meter
 	  solverSteps: 100,
-	  smooth: 5
+	  smooth: 5,
+	  midpoint: false
 	};
 	
 	initialize(simulationControls);
@@ -207,6 +208,7 @@
 	fluidSettings.add(simulationControls, 'precondition');
 	fluidSettings.add(simulationControls, 'ipp');
 	fluidSettings.add(simulationControls, 'smooth', 0, 100);
+	fluidSettings.add(simulationControls, 'midpoint').name('Midpoint flow');
 	fluidSettings.open();
 	var controls = gui.addFolder('Controls');
 	controls.add(simulationControls, 'start');
@@ -231,9 +233,9 @@
 	display.add(gridPainter, 'drawMIC').onChange(drawloop.start);
 	// display.open()
 
-/***/ },
+/***/ }),
 /* 1 */
-/***/ function(module, exports, __webpack_require__) {
+/***/ (function(module, exports, __webpack_require__) {
 
 	'use strict';
 	
@@ -403,9 +405,9 @@
 	  return BoxRegion;
 	}(ParticleRegion);
 
-/***/ },
+/***/ }),
 /* 2 */
-/***/ function(module, exports) {
+/***/ (function(module, exports) {
 
 	'use strict';
 	
@@ -460,9 +462,9 @@
 	  };
 	};
 
-/***/ },
+/***/ }),
 /* 3 */
-/***/ function(module, exports, __webpack_require__) {
+/***/ (function(module, exports, __webpack_require__) {
 
 	'use strict';
 	
@@ -480,18 +482,17 @@
 	    function MACGrid(bound, cellSize) {
 	      _classCallCheck(this, MACGrid);
 	
-	      // this.bound = bound
-	      this.min = _glMatrix.vec3.fromValues(bound.minX, bound.minY, bound.minZ);
-	      this.max = _glMatrix.vec3.fromValues(bound.maxX, bound.maxY, bound.maxZ);
-	      _glMatrix.vec3.set(this.max, this.min[0] + cellSize * Math.ceil((this.max[0] - this.min[0]) / cellSize), this.min[1] + cellSize * Math.ceil((this.max[1] - this.min[1]) / cellSize), this.min[2] + cellSize * Math.ceil((this.max[2] - this.min[2]) / cellSize));
 	      this.cellSize = cellSize;
+	      this.min = _glMatrix.vec3.fromValues(bound.minX, bound.minY, bound.minZ);
+	      // N cells need N + 1 faces along their normal. Derive both the
+	      // particle clamp and the allocation from the same integer dimensions.
+	      this.count = _glMatrix.vec3.fromValues(1 + Math.ceil((bound.maxX - bound.minX) / cellSize), 1 + Math.ceil((bound.maxY - bound.minY) / cellSize), 1 + Math.ceil((bound.maxZ - bound.minZ) / cellSize));
+	      this.max = _glMatrix.vec3.fromValues(this.min[0] + (this.count[0] - 1) * cellSize, this.min[1] + (this.count[1] - 1) * cellSize, this.min[2] + (this.count[2] - 1) * cellSize);
 	
-	      this.count = _glMatrix.vec3.create();
-	      _glMatrix.vec3.scale(this.count, bound._size, 1.0 / this.cellSize);
-	      _glMatrix.vec3.add(this.count, this.count, _glMatrix.vec3.fromValues(1, 1, 1));
-	      _glMatrix.vec3.floor(this.count, this.count);
 	      var minPixels = this.count[0] * this.count[1] * this.count[2];
-	      this.textureLength = Math.pow(2, Math.ceil(Math.log2(Math.ceil(Math.sqrt(minPixels)))));
+	      // The grid uses nearest sampling and clamp-to-edge. A tight square
+	      // avoids a 4x jump in pressure-pass work at power-of-two thresholds.
+	      this.textureLength = Math.ceil(Math.sqrt(minPixels));
 	
 	      this.A = {
 	        tex: gl.createTexture(),
@@ -528,11 +529,6 @@
 	        fbo: gl.createFramebuffer()
 	      };
 	
-	      this.MIC2 = {
-	        tex: gl.createTexture(),
-	        fbo: gl.createFramebuffer()
-	      };
-	
 	      this.PCG1 = {
 	        tex: gl.createTexture(),
 	        fbo: gl.createFramebuffer()
@@ -555,7 +551,6 @@
 	      setupFramebufferTexture(this.P.tex, this.P.fbo, this.textureLength, this.textureLength, null);
 	      setupFramebufferTexture(this.div.tex, this.div.fbo, this.textureLength, this.textureLength, null);
 	      setupFramebufferTexture(this.MIC1.tex, this.MIC1.fbo, this.textureLength, this.textureLength, null);
-	      setupFramebufferTexture(this.MIC2.tex, this.MIC2.fbo, this.textureLength, this.textureLength, null);
 	      setupFramebufferTexture(this.PCG1.tex, this.PCG1.fbo, this.textureLength, this.textureLength, null);
 	      setupFramebufferTexture(this.PCG2.tex, this.PCG2.fbo, this.textureLength, this.textureLength, null);
 	
@@ -583,18 +578,17 @@
 	
 	function _classCallCheck(instance, Constructor) { if (!(instance instanceof Constructor)) { throw new TypeError("Cannot call a class as a function"); } }
 
-/***/ },
+/***/ }),
 /* 4 */
-/***/ function(module, exports, __webpack_require__) {
+/***/ (function(module, exports, __webpack_require__) {
 
-	/**
-	 * @fileoverview gl-matrix - High performance matrix and vector operations
-	 * @author Brandon Jones
-	 * @author Colin MacKenzie IV
-	 * @version 2.3.2
-	 */
+	/*!
+	@fileoverview gl-matrix - High performance matrix and vector operations
+	@author Brandon Jones
+	@author Colin MacKenzie IV
+	@version 2.7.0
 	
-	/* Copyright (c) 2015, Brandon Jones, Colin MacKenzie IV.
+	Copyright (c) 2015-2018, Brandon Jones, Colin MacKenzie IV.
 	
 	Permission is hereby granted, free of charge, to any person obtaining a copy
 	of this software and associated documentation files (the "Software"), to deal
@@ -612,6506 +606,14 @@
 	AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 	LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 	OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
-	THE SOFTWARE. */
-	// END HEADER
+	THE SOFTWARE.
 	
-	exports.glMatrix = __webpack_require__(5);
-	exports.mat2 = __webpack_require__(6);
-	exports.mat2d = __webpack_require__(7);
-	exports.mat3 = __webpack_require__(8);
-	exports.mat4 = __webpack_require__(9);
-	exports.quat = __webpack_require__(10);
-	exports.vec2 = __webpack_require__(13);
-	exports.vec3 = __webpack_require__(11);
-	exports.vec4 = __webpack_require__(12);
+	*/
+	!function(t,n){if(true)module.exports=n();else if("function"==typeof define&&define.amd)define([],n);else{var r=n();for(var a in r)("object"==typeof exports?exports:t)[a]=r[a]}}("undefined"!=typeof self?self:this,function(){return function(t){var n={};function r(a){if(n[a])return n[a].exports;var e=n[a]={i:a,l:!1,exports:{}};return t[a].call(e.exports,e,e.exports,r),e.l=!0,e.exports}return r.m=t,r.c=n,r.d=function(t,n,a){r.o(t,n)||Object.defineProperty(t,n,{enumerable:!0,get:a})},r.r=function(t){"undefined"!=typeof Symbol&&Symbol.toStringTag&&Object.defineProperty(t,Symbol.toStringTag,{value:"Module"}),Object.defineProperty(t,"__esModule",{value:!0})},r.t=function(t,n){if(1&n&&(t=r(t)),8&n)return t;if(4&n&&"object"==typeof t&&t&&t.__esModule)return t;var a=Object.create(null);if(r.r(a),Object.defineProperty(a,"default",{enumerable:!0,value:t}),2&n&&"string"!=typeof t)for(var e in t)r.d(a,e,function(n){return t[n]}.bind(null,e));return a},r.n=function(t){var n=t&&t.__esModule?function(){return t.default}:function(){return t};return r.d(n,"a",n),n},r.o=function(t,n){return Object.prototype.hasOwnProperty.call(t,n)},r.p="",r(r.s=10)}([function(t,n,r){"use strict";Object.defineProperty(n,"__esModule",{value:!0}),n.setMatrixArrayType=function(t){n.ARRAY_TYPE=t},n.toRadian=function(t){return t*e},n.equals=function(t,n){return Math.abs(t-n)<=a*Math.max(1,Math.abs(t),Math.abs(n))};var a=n.EPSILON=1e-6;n.ARRAY_TYPE="undefined"!=typeof Float32Array?Float32Array:Array,n.RANDOM=Math.random;var e=Math.PI/180},function(t,n,r){"use strict";Object.defineProperty(n,"__esModule",{value:!0}),n.forEach=n.sqrLen=n.len=n.sqrDist=n.dist=n.div=n.mul=n.sub=void 0,n.create=e,n.clone=function(t){var n=new a.ARRAY_TYPE(4);return n[0]=t[0],n[1]=t[1],n[2]=t[2],n[3]=t[3],n},n.fromValues=function(t,n,r,e){var u=new a.ARRAY_TYPE(4);return u[0]=t,u[1]=n,u[2]=r,u[3]=e,u},n.copy=function(t,n){return t[0]=n[0],t[1]=n[1],t[2]=n[2],t[3]=n[3],t},n.set=function(t,n,r,a,e){return t[0]=n,t[1]=r,t[2]=a,t[3]=e,t},n.add=function(t,n,r){return t[0]=n[0]+r[0],t[1]=n[1]+r[1],t[2]=n[2]+r[2],t[3]=n[3]+r[3],t},n.subtract=u,n.multiply=o,n.divide=i,n.ceil=function(t,n){return t[0]=Math.ceil(n[0]),t[1]=Math.ceil(n[1]),t[2]=Math.ceil(n[2]),t[3]=Math.ceil(n[3]),t},n.floor=function(t,n){return t[0]=Math.floor(n[0]),t[1]=Math.floor(n[1]),t[2]=Math.floor(n[2]),t[3]=Math.floor(n[3]),t},n.min=function(t,n,r){return t[0]=Math.min(n[0],r[0]),t[1]=Math.min(n[1],r[1]),t[2]=Math.min(n[2],r[2]),t[3]=Math.min(n[3],r[3]),t},n.max=function(t,n,r){return t[0]=Math.max(n[0],r[0]),t[1]=Math.max(n[1],r[1]),t[2]=Math.max(n[2],r[2]),t[3]=Math.max(n[3],r[3]),t},n.round=function(t,n){return t[0]=Math.round(n[0]),t[1]=Math.round(n[1]),t[2]=Math.round(n[2]),t[3]=Math.round(n[3]),t},n.scale=function(t,n,r){return t[0]=n[0]*r,t[1]=n[1]*r,t[2]=n[2]*r,t[3]=n[3]*r,t},n.scaleAndAdd=function(t,n,r,a){return t[0]=n[0]+r[0]*a,t[1]=n[1]+r[1]*a,t[2]=n[2]+r[2]*a,t[3]=n[3]+r[3]*a,t},n.distance=s,n.squaredDistance=c,n.length=f,n.squaredLength=M,n.negate=function(t,n){return t[0]=-n[0],t[1]=-n[1],t[2]=-n[2],t[3]=-n[3],t},n.inverse=function(t,n){return t[0]=1/n[0],t[1]=1/n[1],t[2]=1/n[2],t[3]=1/n[3],t},n.normalize=function(t,n){var r=n[0],a=n[1],e=n[2],u=n[3],o=r*r+a*a+e*e+u*u;o>0&&(o=1/Math.sqrt(o),t[0]=r*o,t[1]=a*o,t[2]=e*o,t[3]=u*o);return t},n.dot=function(t,n){return t[0]*n[0]+t[1]*n[1]+t[2]*n[2]+t[3]*n[3]},n.lerp=function(t,n,r,a){var e=n[0],u=n[1],o=n[2],i=n[3];return t[0]=e+a*(r[0]-e),t[1]=u+a*(r[1]-u),t[2]=o+a*(r[2]-o),t[3]=i+a*(r[3]-i),t},n.random=function(t,n){var r,e,u,o,i,s;n=n||1;do{r=2*a.RANDOM()-1,e=2*a.RANDOM()-1,i=r*r+e*e}while(i>=1);do{u=2*a.RANDOM()-1,o=2*a.RANDOM()-1,s=u*u+o*o}while(s>=1);var c=Math.sqrt((1-i)/s);return t[0]=n*r,t[1]=n*e,t[2]=n*u*c,t[3]=n*o*c,t},n.transformMat4=function(t,n,r){var a=n[0],e=n[1],u=n[2],o=n[3];return t[0]=r[0]*a+r[4]*e+r[8]*u+r[12]*o,t[1]=r[1]*a+r[5]*e+r[9]*u+r[13]*o,t[2]=r[2]*a+r[6]*e+r[10]*u+r[14]*o,t[3]=r[3]*a+r[7]*e+r[11]*u+r[15]*o,t},n.transformQuat=function(t,n,r){var a=n[0],e=n[1],u=n[2],o=r[0],i=r[1],s=r[2],c=r[3],f=c*a+i*u-s*e,M=c*e+s*a-o*u,h=c*u+o*e-i*a,l=-o*a-i*e-s*u;return t[0]=f*c+l*-o+M*-s-h*-i,t[1]=M*c+l*-i+h*-o-f*-s,t[2]=h*c+l*-s+f*-i-M*-o,t[3]=n[3],t},n.str=function(t){return"vec4("+t[0]+", "+t[1]+", "+t[2]+", "+t[3]+")"},n.exactEquals=function(t,n){return t[0]===n[0]&&t[1]===n[1]&&t[2]===n[2]&&t[3]===n[3]},n.equals=function(t,n){var r=t[0],e=t[1],u=t[2],o=t[3],i=n[0],s=n[1],c=n[2],f=n[3];return Math.abs(r-i)<=a.EPSILON*Math.max(1,Math.abs(r),Math.abs(i))&&Math.abs(e-s)<=a.EPSILON*Math.max(1,Math.abs(e),Math.abs(s))&&Math.abs(u-c)<=a.EPSILON*Math.max(1,Math.abs(u),Math.abs(c))&&Math.abs(o-f)<=a.EPSILON*Math.max(1,Math.abs(o),Math.abs(f))};var a=function(t){if(t&&t.__esModule)return t;var n={};if(null!=t)for(var r in t)Object.prototype.hasOwnProperty.call(t,r)&&(n[r]=t[r]);return n.default=t,n}(r(0));function e(){var t=new a.ARRAY_TYPE(4);return a.ARRAY_TYPE!=Float32Array&&(t[0]=0,t[1]=0,t[2]=0,t[3]=0),t}function u(t,n,r){return t[0]=n[0]-r[0],t[1]=n[1]-r[1],t[2]=n[2]-r[2],t[3]=n[3]-r[3],t}function o(t,n,r){return t[0]=n[0]*r[0],t[1]=n[1]*r[1],t[2]=n[2]*r[2],t[3]=n[3]*r[3],t}function i(t,n,r){return t[0]=n[0]/r[0],t[1]=n[1]/r[1],t[2]=n[2]/r[2],t[3]=n[3]/r[3],t}function s(t,n){var r=n[0]-t[0],a=n[1]-t[1],e=n[2]-t[2],u=n[3]-t[3];return Math.sqrt(r*r+a*a+e*e+u*u)}function c(t,n){var r=n[0]-t[0],a=n[1]-t[1],e=n[2]-t[2],u=n[3]-t[3];return r*r+a*a+e*e+u*u}function f(t){var n=t[0],r=t[1],a=t[2],e=t[3];return Math.sqrt(n*n+r*r+a*a+e*e)}function M(t){var n=t[0],r=t[1],a=t[2],e=t[3];return n*n+r*r+a*a+e*e}n.sub=u,n.mul=o,n.div=i,n.dist=s,n.sqrDist=c,n.len=f,n.sqrLen=M,n.forEach=function(){var t=e();return function(n,r,a,e,u,o){var i=void 0,s=void 0;for(r||(r=4),a||(a=0),s=e?Math.min(e*r+a,n.length):n.length,i=a;i<s;i+=r)t[0]=n[i],t[1]=n[i+1],t[2]=n[i+2],t[3]=n[i+3],u(t,t,o),n[i]=t[0],n[i+1]=t[1],n[i+2]=t[2],n[i+3]=t[3];return n}}()},function(t,n,r){"use strict";Object.defineProperty(n,"__esModule",{value:!0}),n.forEach=n.sqrLen=n.len=n.sqrDist=n.dist=n.div=n.mul=n.sub=void 0,n.create=e,n.clone=function(t){var n=new a.ARRAY_TYPE(3);return n[0]=t[0],n[1]=t[1],n[2]=t[2],n},n.length=u,n.fromValues=o,n.copy=function(t,n){return t[0]=n[0],t[1]=n[1],t[2]=n[2],t},n.set=function(t,n,r,a){return t[0]=n,t[1]=r,t[2]=a,t},n.add=function(t,n,r){return t[0]=n[0]+r[0],t[1]=n[1]+r[1],t[2]=n[2]+r[2],t},n.subtract=i,n.multiply=s,n.divide=c,n.ceil=function(t,n){return t[0]=Math.ceil(n[0]),t[1]=Math.ceil(n[1]),t[2]=Math.ceil(n[2]),t},n.floor=function(t,n){return t[0]=Math.floor(n[0]),t[1]=Math.floor(n[1]),t[2]=Math.floor(n[2]),t},n.min=function(t,n,r){return t[0]=Math.min(n[0],r[0]),t[1]=Math.min(n[1],r[1]),t[2]=Math.min(n[2],r[2]),t},n.max=function(t,n,r){return t[0]=Math.max(n[0],r[0]),t[1]=Math.max(n[1],r[1]),t[2]=Math.max(n[2],r[2]),t},n.round=function(t,n){return t[0]=Math.round(n[0]),t[1]=Math.round(n[1]),t[2]=Math.round(n[2]),t},n.scale=function(t,n,r){return t[0]=n[0]*r,t[1]=n[1]*r,t[2]=n[2]*r,t},n.scaleAndAdd=function(t,n,r,a){return t[0]=n[0]+r[0]*a,t[1]=n[1]+r[1]*a,t[2]=n[2]+r[2]*a,t},n.distance=f,n.squaredDistance=M,n.squaredLength=h,n.negate=function(t,n){return t[0]=-n[0],t[1]=-n[1],t[2]=-n[2],t},n.inverse=function(t,n){return t[0]=1/n[0],t[1]=1/n[1],t[2]=1/n[2],t},n.normalize=l,n.dot=v,n.cross=function(t,n,r){var a=n[0],e=n[1],u=n[2],o=r[0],i=r[1],s=r[2];return t[0]=e*s-u*i,t[1]=u*o-a*s,t[2]=a*i-e*o,t},n.lerp=function(t,n,r,a){var e=n[0],u=n[1],o=n[2];return t[0]=e+a*(r[0]-e),t[1]=u+a*(r[1]-u),t[2]=o+a*(r[2]-o),t},n.hermite=function(t,n,r,a,e,u){var o=u*u,i=o*(2*u-3)+1,s=o*(u-2)+u,c=o*(u-1),f=o*(3-2*u);return t[0]=n[0]*i+r[0]*s+a[0]*c+e[0]*f,t[1]=n[1]*i+r[1]*s+a[1]*c+e[1]*f,t[2]=n[2]*i+r[2]*s+a[2]*c+e[2]*f,t},n.bezier=function(t,n,r,a,e,u){var o=1-u,i=o*o,s=u*u,c=i*o,f=3*u*i,M=3*s*o,h=s*u;return t[0]=n[0]*c+r[0]*f+a[0]*M+e[0]*h,t[1]=n[1]*c+r[1]*f+a[1]*M+e[1]*h,t[2]=n[2]*c+r[2]*f+a[2]*M+e[2]*h,t},n.random=function(t,n){n=n||1;var r=2*a.RANDOM()*Math.PI,e=2*a.RANDOM()-1,u=Math.sqrt(1-e*e)*n;return t[0]=Math.cos(r)*u,t[1]=Math.sin(r)*u,t[2]=e*n,t},n.transformMat4=function(t,n,r){var a=n[0],e=n[1],u=n[2],o=r[3]*a+r[7]*e+r[11]*u+r[15];return o=o||1,t[0]=(r[0]*a+r[4]*e+r[8]*u+r[12])/o,t[1]=(r[1]*a+r[5]*e+r[9]*u+r[13])/o,t[2]=(r[2]*a+r[6]*e+r[10]*u+r[14])/o,t},n.transformMat3=function(t,n,r){var a=n[0],e=n[1],u=n[2];return t[0]=a*r[0]+e*r[3]+u*r[6],t[1]=a*r[1]+e*r[4]+u*r[7],t[2]=a*r[2]+e*r[5]+u*r[8],t},n.transformQuat=function(t,n,r){var a=r[0],e=r[1],u=r[2],o=r[3],i=n[0],s=n[1],c=n[2],f=e*c-u*s,M=u*i-a*c,h=a*s-e*i,l=e*h-u*M,v=u*f-a*h,d=a*M-e*f,b=2*o;return f*=b,M*=b,h*=b,l*=2,v*=2,d*=2,t[0]=i+f+l,t[1]=s+M+v,t[2]=c+h+d,t},n.rotateX=function(t,n,r,a){var e=[],u=[];return e[0]=n[0]-r[0],e[1]=n[1]-r[1],e[2]=n[2]-r[2],u[0]=e[0],u[1]=e[1]*Math.cos(a)-e[2]*Math.sin(a),u[2]=e[1]*Math.sin(a)+e[2]*Math.cos(a),t[0]=u[0]+r[0],t[1]=u[1]+r[1],t[2]=u[2]+r[2],t},n.rotateY=function(t,n,r,a){var e=[],u=[];return e[0]=n[0]-r[0],e[1]=n[1]-r[1],e[2]=n[2]-r[2],u[0]=e[2]*Math.sin(a)+e[0]*Math.cos(a),u[1]=e[1],u[2]=e[2]*Math.cos(a)-e[0]*Math.sin(a),t[0]=u[0]+r[0],t[1]=u[1]+r[1],t[2]=u[2]+r[2],t},n.rotateZ=function(t,n,r,a){var e=[],u=[];return e[0]=n[0]-r[0],e[1]=n[1]-r[1],e[2]=n[2]-r[2],u[0]=e[0]*Math.cos(a)-e[1]*Math.sin(a),u[1]=e[0]*Math.sin(a)+e[1]*Math.cos(a),u[2]=e[2],t[0]=u[0]+r[0],t[1]=u[1]+r[1],t[2]=u[2]+r[2],t},n.angle=function(t,n){var r=o(t[0],t[1],t[2]),a=o(n[0],n[1],n[2]);l(r,r),l(a,a);var e=v(r,a);return e>1?0:e<-1?Math.PI:Math.acos(e)},n.str=function(t){return"vec3("+t[0]+", "+t[1]+", "+t[2]+")"},n.exactEquals=function(t,n){return t[0]===n[0]&&t[1]===n[1]&&t[2]===n[2]},n.equals=function(t,n){var r=t[0],e=t[1],u=t[2],o=n[0],i=n[1],s=n[2];return Math.abs(r-o)<=a.EPSILON*Math.max(1,Math.abs(r),Math.abs(o))&&Math.abs(e-i)<=a.EPSILON*Math.max(1,Math.abs(e),Math.abs(i))&&Math.abs(u-s)<=a.EPSILON*Math.max(1,Math.abs(u),Math.abs(s))};var a=function(t){if(t&&t.__esModule)return t;var n={};if(null!=t)for(var r in t)Object.prototype.hasOwnProperty.call(t,r)&&(n[r]=t[r]);return n.default=t,n}(r(0));function e(){var t=new a.ARRAY_TYPE(3);return a.ARRAY_TYPE!=Float32Array&&(t[0]=0,t[1]=0,t[2]=0),t}function u(t){var n=t[0],r=t[1],a=t[2];return Math.sqrt(n*n+r*r+a*a)}function o(t,n,r){var e=new a.ARRAY_TYPE(3);return e[0]=t,e[1]=n,e[2]=r,e}function i(t,n,r){return t[0]=n[0]-r[0],t[1]=n[1]-r[1],t[2]=n[2]-r[2],t}function s(t,n,r){return t[0]=n[0]*r[0],t[1]=n[1]*r[1],t[2]=n[2]*r[2],t}function c(t,n,r){return t[0]=n[0]/r[0],t[1]=n[1]/r[1],t[2]=n[2]/r[2],t}function f(t,n){var r=n[0]-t[0],a=n[1]-t[1],e=n[2]-t[2];return Math.sqrt(r*r+a*a+e*e)}function M(t,n){var r=n[0]-t[0],a=n[1]-t[1],e=n[2]-t[2];return r*r+a*a+e*e}function h(t){var n=t[0],r=t[1],a=t[2];return n*n+r*r+a*a}function l(t,n){var r=n[0],a=n[1],e=n[2],u=r*r+a*a+e*e;return u>0&&(u=1/Math.sqrt(u),t[0]=n[0]*u,t[1]=n[1]*u,t[2]=n[2]*u),t}function v(t,n){return t[0]*n[0]+t[1]*n[1]+t[2]*n[2]}n.sub=i,n.mul=s,n.div=c,n.dist=f,n.sqrDist=M,n.len=u,n.sqrLen=h,n.forEach=function(){var t=e();return function(n,r,a,e,u,o){var i=void 0,s=void 0;for(r||(r=3),a||(a=0),s=e?Math.min(e*r+a,n.length):n.length,i=a;i<s;i+=r)t[0]=n[i],t[1]=n[i+1],t[2]=n[i+2],u(t,t,o),n[i]=t[0],n[i+1]=t[1],n[i+2]=t[2];return n}}()},function(t,n,r){"use strict";Object.defineProperty(n,"__esModule",{value:!0}),n.setAxes=n.sqlerp=n.rotationTo=n.equals=n.exactEquals=n.normalize=n.sqrLen=n.squaredLength=n.len=n.length=n.lerp=n.dot=n.scale=n.mul=n.add=n.set=n.copy=n.fromValues=n.clone=void 0,n.create=s,n.identity=function(t){return t[0]=0,t[1]=0,t[2]=0,t[3]=1,t},n.setAxisAngle=c,n.getAxisAngle=function(t,n){var r=2*Math.acos(n[3]),e=Math.sin(r/2);e>a.EPSILON?(t[0]=n[0]/e,t[1]=n[1]/e,t[2]=n[2]/e):(t[0]=1,t[1]=0,t[2]=0);return r},n.multiply=f,n.rotateX=function(t,n,r){r*=.5;var a=n[0],e=n[1],u=n[2],o=n[3],i=Math.sin(r),s=Math.cos(r);return t[0]=a*s+o*i,t[1]=e*s+u*i,t[2]=u*s-e*i,t[3]=o*s-a*i,t},n.rotateY=function(t,n,r){r*=.5;var a=n[0],e=n[1],u=n[2],o=n[3],i=Math.sin(r),s=Math.cos(r);return t[0]=a*s-u*i,t[1]=e*s+o*i,t[2]=u*s+a*i,t[3]=o*s-e*i,t},n.rotateZ=function(t,n,r){r*=.5;var a=n[0],e=n[1],u=n[2],o=n[3],i=Math.sin(r),s=Math.cos(r);return t[0]=a*s+e*i,t[1]=e*s-a*i,t[2]=u*s+o*i,t[3]=o*s-u*i,t},n.calculateW=function(t,n){var r=n[0],a=n[1],e=n[2];return t[0]=r,t[1]=a,t[2]=e,t[3]=Math.sqrt(Math.abs(1-r*r-a*a-e*e)),t},n.slerp=M,n.random=function(t){var n=a.RANDOM(),r=a.RANDOM(),e=a.RANDOM(),u=Math.sqrt(1-n),o=Math.sqrt(n);return t[0]=u*Math.sin(2*Math.PI*r),t[1]=u*Math.cos(2*Math.PI*r),t[2]=o*Math.sin(2*Math.PI*e),t[3]=o*Math.cos(2*Math.PI*e),t},n.invert=function(t,n){var r=n[0],a=n[1],e=n[2],u=n[3],o=r*r+a*a+e*e+u*u,i=o?1/o:0;return t[0]=-r*i,t[1]=-a*i,t[2]=-e*i,t[3]=u*i,t},n.conjugate=function(t,n){return t[0]=-n[0],t[1]=-n[1],t[2]=-n[2],t[3]=n[3],t},n.fromMat3=h,n.fromEuler=function(t,n,r,a){var e=.5*Math.PI/180;n*=e,r*=e,a*=e;var u=Math.sin(n),o=Math.cos(n),i=Math.sin(r),s=Math.cos(r),c=Math.sin(a),f=Math.cos(a);return t[0]=u*s*f-o*i*c,t[1]=o*i*f+u*s*c,t[2]=o*s*c-u*i*f,t[3]=o*s*f+u*i*c,t},n.str=function(t){return"quat("+t[0]+", "+t[1]+", "+t[2]+", "+t[3]+")"};var a=i(r(0)),e=i(r(5)),u=i(r(2)),o=i(r(1));function i(t){if(t&&t.__esModule)return t;var n={};if(null!=t)for(var r in t)Object.prototype.hasOwnProperty.call(t,r)&&(n[r]=t[r]);return n.default=t,n}function s(){var t=new a.ARRAY_TYPE(4);return a.ARRAY_TYPE!=Float32Array&&(t[0]=0,t[1]=0,t[2]=0),t[3]=1,t}function c(t,n,r){r*=.5;var a=Math.sin(r);return t[0]=a*n[0],t[1]=a*n[1],t[2]=a*n[2],t[3]=Math.cos(r),t}function f(t,n,r){var a=n[0],e=n[1],u=n[2],o=n[3],i=r[0],s=r[1],c=r[2],f=r[3];return t[0]=a*f+o*i+e*c-u*s,t[1]=e*f+o*s+u*i-a*c,t[2]=u*f+o*c+a*s-e*i,t[3]=o*f-a*i-e*s-u*c,t}function M(t,n,r,e){var u=n[0],o=n[1],i=n[2],s=n[3],c=r[0],f=r[1],M=r[2],h=r[3],l=void 0,v=void 0,d=void 0,b=void 0,m=void 0;return(v=u*c+o*f+i*M+s*h)<0&&(v=-v,c=-c,f=-f,M=-M,h=-h),1-v>a.EPSILON?(l=Math.acos(v),d=Math.sin(l),b=Math.sin((1-e)*l)/d,m=Math.sin(e*l)/d):(b=1-e,m=e),t[0]=b*u+m*c,t[1]=b*o+m*f,t[2]=b*i+m*M,t[3]=b*s+m*h,t}function h(t,n){var r=n[0]+n[4]+n[8],a=void 0;if(r>0)a=Math.sqrt(r+1),t[3]=.5*a,a=.5/a,t[0]=(n[5]-n[7])*a,t[1]=(n[6]-n[2])*a,t[2]=(n[1]-n[3])*a;else{var e=0;n[4]>n[0]&&(e=1),n[8]>n[3*e+e]&&(e=2);var u=(e+1)%3,o=(e+2)%3;a=Math.sqrt(n[3*e+e]-n[3*u+u]-n[3*o+o]+1),t[e]=.5*a,a=.5/a,t[3]=(n[3*u+o]-n[3*o+u])*a,t[u]=(n[3*u+e]+n[3*e+u])*a,t[o]=(n[3*o+e]+n[3*e+o])*a}return t}n.clone=o.clone,n.fromValues=o.fromValues,n.copy=o.copy,n.set=o.set,n.add=o.add,n.mul=f,n.scale=o.scale,n.dot=o.dot,n.lerp=o.lerp;var l=n.length=o.length,v=(n.len=l,n.squaredLength=o.squaredLength),d=(n.sqrLen=v,n.normalize=o.normalize);n.exactEquals=o.exactEquals,n.equals=o.equals,n.rotationTo=function(){var t=u.create(),n=u.fromValues(1,0,0),r=u.fromValues(0,1,0);return function(a,e,o){var i=u.dot(e,o);return i<-.999999?(u.cross(t,n,e),u.len(t)<1e-6&&u.cross(t,r,e),u.normalize(t,t),c(a,t,Math.PI),a):i>.999999?(a[0]=0,a[1]=0,a[2]=0,a[3]=1,a):(u.cross(t,e,o),a[0]=t[0],a[1]=t[1],a[2]=t[2],a[3]=1+i,d(a,a))}}(),n.sqlerp=function(){var t=s(),n=s();return function(r,a,e,u,o,i){return M(t,a,o,i),M(n,e,u,i),M(r,t,n,2*i*(1-i)),r}}(),n.setAxes=function(){var t=e.create();return function(n,r,a,e){return t[0]=a[0],t[3]=a[1],t[6]=a[2],t[1]=e[0],t[4]=e[1],t[7]=e[2],t[2]=-r[0],t[5]=-r[1],t[8]=-r[2],d(n,h(n,t))}}()},function(t,n,r){"use strict";Object.defineProperty(n,"__esModule",{value:!0}),n.sub=n.mul=void 0,n.create=function(){var t=new a.ARRAY_TYPE(16);a.ARRAY_TYPE!=Float32Array&&(t[1]=0,t[2]=0,t[3]=0,t[4]=0,t[6]=0,t[7]=0,t[8]=0,t[9]=0,t[11]=0,t[12]=0,t[13]=0,t[14]=0);return t[0]=1,t[5]=1,t[10]=1,t[15]=1,t},n.clone=function(t){var n=new a.ARRAY_TYPE(16);return n[0]=t[0],n[1]=t[1],n[2]=t[2],n[3]=t[3],n[4]=t[4],n[5]=t[5],n[6]=t[6],n[7]=t[7],n[8]=t[8],n[9]=t[9],n[10]=t[10],n[11]=t[11],n[12]=t[12],n[13]=t[13],n[14]=t[14],n[15]=t[15],n},n.copy=function(t,n){return t[0]=n[0],t[1]=n[1],t[2]=n[2],t[3]=n[3],t[4]=n[4],t[5]=n[5],t[6]=n[6],t[7]=n[7],t[8]=n[8],t[9]=n[9],t[10]=n[10],t[11]=n[11],t[12]=n[12],t[13]=n[13],t[14]=n[14],t[15]=n[15],t},n.fromValues=function(t,n,r,e,u,o,i,s,c,f,M,h,l,v,d,b){var m=new a.ARRAY_TYPE(16);return m[0]=t,m[1]=n,m[2]=r,m[3]=e,m[4]=u,m[5]=o,m[6]=i,m[7]=s,m[8]=c,m[9]=f,m[10]=M,m[11]=h,m[12]=l,m[13]=v,m[14]=d,m[15]=b,m},n.set=function(t,n,r,a,e,u,o,i,s,c,f,M,h,l,v,d,b){return t[0]=n,t[1]=r,t[2]=a,t[3]=e,t[4]=u,t[5]=o,t[6]=i,t[7]=s,t[8]=c,t[9]=f,t[10]=M,t[11]=h,t[12]=l,t[13]=v,t[14]=d,t[15]=b,t},n.identity=e,n.transpose=function(t,n){if(t===n){var r=n[1],a=n[2],e=n[3],u=n[6],o=n[7],i=n[11];t[1]=n[4],t[2]=n[8],t[3]=n[12],t[4]=r,t[6]=n[9],t[7]=n[13],t[8]=a,t[9]=u,t[11]=n[14],t[12]=e,t[13]=o,t[14]=i}else t[0]=n[0],t[1]=n[4],t[2]=n[8],t[3]=n[12],t[4]=n[1],t[5]=n[5],t[6]=n[9],t[7]=n[13],t[8]=n[2],t[9]=n[6],t[10]=n[10],t[11]=n[14],t[12]=n[3],t[13]=n[7],t[14]=n[11],t[15]=n[15];return t},n.invert=function(t,n){var r=n[0],a=n[1],e=n[2],u=n[3],o=n[4],i=n[5],s=n[6],c=n[7],f=n[8],M=n[9],h=n[10],l=n[11],v=n[12],d=n[13],b=n[14],m=n[15],p=r*i-a*o,P=r*s-e*o,A=r*c-u*o,E=a*s-e*i,O=a*c-u*i,R=e*c-u*s,y=f*d-M*v,q=f*b-h*v,x=f*m-l*v,_=M*b-h*d,Y=M*m-l*d,L=h*m-l*b,S=p*L-P*Y+A*_+E*x-O*q+R*y;if(!S)return null;return S=1/S,t[0]=(i*L-s*Y+c*_)*S,t[1]=(e*Y-a*L-u*_)*S,t[2]=(d*R-b*O+m*E)*S,t[3]=(h*O-M*R-l*E)*S,t[4]=(s*x-o*L-c*q)*S,t[5]=(r*L-e*x+u*q)*S,t[6]=(b*A-v*R-m*P)*S,t[7]=(f*R-h*A+l*P)*S,t[8]=(o*Y-i*x+c*y)*S,t[9]=(a*x-r*Y-u*y)*S,t[10]=(v*O-d*A+m*p)*S,t[11]=(M*A-f*O-l*p)*S,t[12]=(i*q-o*_-s*y)*S,t[13]=(r*_-a*q+e*y)*S,t[14]=(d*P-v*E-b*p)*S,t[15]=(f*E-M*P+h*p)*S,t},n.adjoint=function(t,n){var r=n[0],a=n[1],e=n[2],u=n[3],o=n[4],i=n[5],s=n[6],c=n[7],f=n[8],M=n[9],h=n[10],l=n[11],v=n[12],d=n[13],b=n[14],m=n[15];return t[0]=i*(h*m-l*b)-M*(s*m-c*b)+d*(s*l-c*h),t[1]=-(a*(h*m-l*b)-M*(e*m-u*b)+d*(e*l-u*h)),t[2]=a*(s*m-c*b)-i*(e*m-u*b)+d*(e*c-u*s),t[3]=-(a*(s*l-c*h)-i*(e*l-u*h)+M*(e*c-u*s)),t[4]=-(o*(h*m-l*b)-f*(s*m-c*b)+v*(s*l-c*h)),t[5]=r*(h*m-l*b)-f*(e*m-u*b)+v*(e*l-u*h),t[6]=-(r*(s*m-c*b)-o*(e*m-u*b)+v*(e*c-u*s)),t[7]=r*(s*l-c*h)-o*(e*l-u*h)+f*(e*c-u*s),t[8]=o*(M*m-l*d)-f*(i*m-c*d)+v*(i*l-c*M),t[9]=-(r*(M*m-l*d)-f*(a*m-u*d)+v*(a*l-u*M)),t[10]=r*(i*m-c*d)-o*(a*m-u*d)+v*(a*c-u*i),t[11]=-(r*(i*l-c*M)-o*(a*l-u*M)+f*(a*c-u*i)),t[12]=-(o*(M*b-h*d)-f*(i*b-s*d)+v*(i*h-s*M)),t[13]=r*(M*b-h*d)-f*(a*b-e*d)+v*(a*h-e*M),t[14]=-(r*(i*b-s*d)-o*(a*b-e*d)+v*(a*s-e*i)),t[15]=r*(i*h-s*M)-o*(a*h-e*M)+f*(a*s-e*i),t},n.determinant=function(t){var n=t[0],r=t[1],a=t[2],e=t[3],u=t[4],o=t[5],i=t[6],s=t[7],c=t[8],f=t[9],M=t[10],h=t[11],l=t[12],v=t[13],d=t[14],b=t[15];return(n*o-r*u)*(M*b-h*d)-(n*i-a*u)*(f*b-h*v)+(n*s-e*u)*(f*d-M*v)+(r*i-a*o)*(c*b-h*l)-(r*s-e*o)*(c*d-M*l)+(a*s-e*i)*(c*v-f*l)},n.multiply=u,n.translate=function(t,n,r){var a=r[0],e=r[1],u=r[2],o=void 0,i=void 0,s=void 0,c=void 0,f=void 0,M=void 0,h=void 0,l=void 0,v=void 0,d=void 0,b=void 0,m=void 0;n===t?(t[12]=n[0]*a+n[4]*e+n[8]*u+n[12],t[13]=n[1]*a+n[5]*e+n[9]*u+n[13],t[14]=n[2]*a+n[6]*e+n[10]*u+n[14],t[15]=n[3]*a+n[7]*e+n[11]*u+n[15]):(o=n[0],i=n[1],s=n[2],c=n[3],f=n[4],M=n[5],h=n[6],l=n[7],v=n[8],d=n[9],b=n[10],m=n[11],t[0]=o,t[1]=i,t[2]=s,t[3]=c,t[4]=f,t[5]=M,t[6]=h,t[7]=l,t[8]=v,t[9]=d,t[10]=b,t[11]=m,t[12]=o*a+f*e+v*u+n[12],t[13]=i*a+M*e+d*u+n[13],t[14]=s*a+h*e+b*u+n[14],t[15]=c*a+l*e+m*u+n[15]);return t},n.scale=function(t,n,r){var a=r[0],e=r[1],u=r[2];return t[0]=n[0]*a,t[1]=n[1]*a,t[2]=n[2]*a,t[3]=n[3]*a,t[4]=n[4]*e,t[5]=n[5]*e,t[6]=n[6]*e,t[7]=n[7]*e,t[8]=n[8]*u,t[9]=n[9]*u,t[10]=n[10]*u,t[11]=n[11]*u,t[12]=n[12],t[13]=n[13],t[14]=n[14],t[15]=n[15],t},n.rotate=function(t,n,r,e){var u=e[0],o=e[1],i=e[2],s=Math.sqrt(u*u+o*o+i*i),c=void 0,f=void 0,M=void 0,h=void 0,l=void 0,v=void 0,d=void 0,b=void 0,m=void 0,p=void 0,P=void 0,A=void 0,E=void 0,O=void 0,R=void 0,y=void 0,q=void 0,x=void 0,_=void 0,Y=void 0,L=void 0,S=void 0,w=void 0,I=void 0;if(s<a.EPSILON)return null;u*=s=1/s,o*=s,i*=s,c=Math.sin(r),f=Math.cos(r),M=1-f,h=n[0],l=n[1],v=n[2],d=n[3],b=n[4],m=n[5],p=n[6],P=n[7],A=n[8],E=n[9],O=n[10],R=n[11],y=u*u*M+f,q=o*u*M+i*c,x=i*u*M-o*c,_=u*o*M-i*c,Y=o*o*M+f,L=i*o*M+u*c,S=u*i*M+o*c,w=o*i*M-u*c,I=i*i*M+f,t[0]=h*y+b*q+A*x,t[1]=l*y+m*q+E*x,t[2]=v*y+p*q+O*x,t[3]=d*y+P*q+R*x,t[4]=h*_+b*Y+A*L,t[5]=l*_+m*Y+E*L,t[6]=v*_+p*Y+O*L,t[7]=d*_+P*Y+R*L,t[8]=h*S+b*w+A*I,t[9]=l*S+m*w+E*I,t[10]=v*S+p*w+O*I,t[11]=d*S+P*w+R*I,n!==t&&(t[12]=n[12],t[13]=n[13],t[14]=n[14],t[15]=n[15]);return t},n.rotateX=function(t,n,r){var a=Math.sin(r),e=Math.cos(r),u=n[4],o=n[5],i=n[6],s=n[7],c=n[8],f=n[9],M=n[10],h=n[11];n!==t&&(t[0]=n[0],t[1]=n[1],t[2]=n[2],t[3]=n[3],t[12]=n[12],t[13]=n[13],t[14]=n[14],t[15]=n[15]);return t[4]=u*e+c*a,t[5]=o*e+f*a,t[6]=i*e+M*a,t[7]=s*e+h*a,t[8]=c*e-u*a,t[9]=f*e-o*a,t[10]=M*e-i*a,t[11]=h*e-s*a,t},n.rotateY=function(t,n,r){var a=Math.sin(r),e=Math.cos(r),u=n[0],o=n[1],i=n[2],s=n[3],c=n[8],f=n[9],M=n[10],h=n[11];n!==t&&(t[4]=n[4],t[5]=n[5],t[6]=n[6],t[7]=n[7],t[12]=n[12],t[13]=n[13],t[14]=n[14],t[15]=n[15]);return t[0]=u*e-c*a,t[1]=o*e-f*a,t[2]=i*e-M*a,t[3]=s*e-h*a,t[8]=u*a+c*e,t[9]=o*a+f*e,t[10]=i*a+M*e,t[11]=s*a+h*e,t},n.rotateZ=function(t,n,r){var a=Math.sin(r),e=Math.cos(r),u=n[0],o=n[1],i=n[2],s=n[3],c=n[4],f=n[5],M=n[6],h=n[7];n!==t&&(t[8]=n[8],t[9]=n[9],t[10]=n[10],t[11]=n[11],t[12]=n[12],t[13]=n[13],t[14]=n[14],t[15]=n[15]);return t[0]=u*e+c*a,t[1]=o*e+f*a,t[2]=i*e+M*a,t[3]=s*e+h*a,t[4]=c*e-u*a,t[5]=f*e-o*a,t[6]=M*e-i*a,t[7]=h*e-s*a,t},n.fromTranslation=function(t,n){return t[0]=1,t[1]=0,t[2]=0,t[3]=0,t[4]=0,t[5]=1,t[6]=0,t[7]=0,t[8]=0,t[9]=0,t[10]=1,t[11]=0,t[12]=n[0],t[13]=n[1],t[14]=n[2],t[15]=1,t},n.fromScaling=function(t,n){return t[0]=n[0],t[1]=0,t[2]=0,t[3]=0,t[4]=0,t[5]=n[1],t[6]=0,t[7]=0,t[8]=0,t[9]=0,t[10]=n[2],t[11]=0,t[12]=0,t[13]=0,t[14]=0,t[15]=1,t},n.fromRotation=function(t,n,r){var e=r[0],u=r[1],o=r[2],i=Math.sqrt(e*e+u*u+o*o),s=void 0,c=void 0,f=void 0;if(i<a.EPSILON)return null;return e*=i=1/i,u*=i,o*=i,s=Math.sin(n),c=Math.cos(n),f=1-c,t[0]=e*e*f+c,t[1]=u*e*f+o*s,t[2]=o*e*f-u*s,t[3]=0,t[4]=e*u*f-o*s,t[5]=u*u*f+c,t[6]=o*u*f+e*s,t[7]=0,t[8]=e*o*f+u*s,t[9]=u*o*f-e*s,t[10]=o*o*f+c,t[11]=0,t[12]=0,t[13]=0,t[14]=0,t[15]=1,t},n.fromXRotation=function(t,n){var r=Math.sin(n),a=Math.cos(n);return t[0]=1,t[1]=0,t[2]=0,t[3]=0,t[4]=0,t[5]=a,t[6]=r,t[7]=0,t[8]=0,t[9]=-r,t[10]=a,t[11]=0,t[12]=0,t[13]=0,t[14]=0,t[15]=1,t},n.fromYRotation=function(t,n){var r=Math.sin(n),a=Math.cos(n);return t[0]=a,t[1]=0,t[2]=-r,t[3]=0,t[4]=0,t[5]=1,t[6]=0,t[7]=0,t[8]=r,t[9]=0,t[10]=a,t[11]=0,t[12]=0,t[13]=0,t[14]=0,t[15]=1,t},n.fromZRotation=function(t,n){var r=Math.sin(n),a=Math.cos(n);return t[0]=a,t[1]=r,t[2]=0,t[3]=0,t[4]=-r,t[5]=a,t[6]=0,t[7]=0,t[8]=0,t[9]=0,t[10]=1,t[11]=0,t[12]=0,t[13]=0,t[14]=0,t[15]=1,t},n.fromRotationTranslation=o,n.fromQuat2=function(t,n){var r=new a.ARRAY_TYPE(3),e=-n[0],u=-n[1],i=-n[2],s=n[3],c=n[4],f=n[5],M=n[6],h=n[7],l=e*e+u*u+i*i+s*s;l>0?(r[0]=2*(c*s+h*e+f*i-M*u)/l,r[1]=2*(f*s+h*u+M*e-c*i)/l,r[2]=2*(M*s+h*i+c*u-f*e)/l):(r[0]=2*(c*s+h*e+f*i-M*u),r[1]=2*(f*s+h*u+M*e-c*i),r[2]=2*(M*s+h*i+c*u-f*e));return o(t,n,r),t},n.getTranslation=function(t,n){return t[0]=n[12],t[1]=n[13],t[2]=n[14],t},n.getScaling=function(t,n){var r=n[0],a=n[1],e=n[2],u=n[4],o=n[5],i=n[6],s=n[8],c=n[9],f=n[10];return t[0]=Math.sqrt(r*r+a*a+e*e),t[1]=Math.sqrt(u*u+o*o+i*i),t[2]=Math.sqrt(s*s+c*c+f*f),t},n.getRotation=function(t,n){var r=n[0]+n[5]+n[10],a=0;r>0?(a=2*Math.sqrt(r+1),t[3]=.25*a,t[0]=(n[6]-n[9])/a,t[1]=(n[8]-n[2])/a,t[2]=(n[1]-n[4])/a):n[0]>n[5]&&n[0]>n[10]?(a=2*Math.sqrt(1+n[0]-n[5]-n[10]),t[3]=(n[6]-n[9])/a,t[0]=.25*a,t[1]=(n[1]+n[4])/a,t[2]=(n[8]+n[2])/a):n[5]>n[10]?(a=2*Math.sqrt(1+n[5]-n[0]-n[10]),t[3]=(n[8]-n[2])/a,t[0]=(n[1]+n[4])/a,t[1]=.25*a,t[2]=(n[6]+n[9])/a):(a=2*Math.sqrt(1+n[10]-n[0]-n[5]),t[3]=(n[1]-n[4])/a,t[0]=(n[8]+n[2])/a,t[1]=(n[6]+n[9])/a,t[2]=.25*a);return t},n.fromRotationTranslationScale=function(t,n,r,a){var e=n[0],u=n[1],o=n[2],i=n[3],s=e+e,c=u+u,f=o+o,M=e*s,h=e*c,l=e*f,v=u*c,d=u*f,b=o*f,m=i*s,p=i*c,P=i*f,A=a[0],E=a[1],O=a[2];return t[0]=(1-(v+b))*A,t[1]=(h+P)*A,t[2]=(l-p)*A,t[3]=0,t[4]=(h-P)*E,t[5]=(1-(M+b))*E,t[6]=(d+m)*E,t[7]=0,t[8]=(l+p)*O,t[9]=(d-m)*O,t[10]=(1-(M+v))*O,t[11]=0,t[12]=r[0],t[13]=r[1],t[14]=r[2],t[15]=1,t},n.fromRotationTranslationScaleOrigin=function(t,n,r,a,e){var u=n[0],o=n[1],i=n[2],s=n[3],c=u+u,f=o+o,M=i+i,h=u*c,l=u*f,v=u*M,d=o*f,b=o*M,m=i*M,p=s*c,P=s*f,A=s*M,E=a[0],O=a[1],R=a[2],y=e[0],q=e[1],x=e[2],_=(1-(d+m))*E,Y=(l+A)*E,L=(v-P)*E,S=(l-A)*O,w=(1-(h+m))*O,I=(b+p)*O,N=(v+P)*R,g=(b-p)*R,T=(1-(h+d))*R;return t[0]=_,t[1]=Y,t[2]=L,t[3]=0,t[4]=S,t[5]=w,t[6]=I,t[7]=0,t[8]=N,t[9]=g,t[10]=T,t[11]=0,t[12]=r[0]+y-(_*y+S*q+N*x),t[13]=r[1]+q-(Y*y+w*q+g*x),t[14]=r[2]+x-(L*y+I*q+T*x),t[15]=1,t},n.fromQuat=function(t,n){var r=n[0],a=n[1],e=n[2],u=n[3],o=r+r,i=a+a,s=e+e,c=r*o,f=a*o,M=a*i,h=e*o,l=e*i,v=e*s,d=u*o,b=u*i,m=u*s;return t[0]=1-M-v,t[1]=f+m,t[2]=h-b,t[3]=0,t[4]=f-m,t[5]=1-c-v,t[6]=l+d,t[7]=0,t[8]=h+b,t[9]=l-d,t[10]=1-c-M,t[11]=0,t[12]=0,t[13]=0,t[14]=0,t[15]=1,t},n.frustum=function(t,n,r,a,e,u,o){var i=1/(r-n),s=1/(e-a),c=1/(u-o);return t[0]=2*u*i,t[1]=0,t[2]=0,t[3]=0,t[4]=0,t[5]=2*u*s,t[6]=0,t[7]=0,t[8]=(r+n)*i,t[9]=(e+a)*s,t[10]=(o+u)*c,t[11]=-1,t[12]=0,t[13]=0,t[14]=o*u*2*c,t[15]=0,t},n.perspective=function(t,n,r,a,e){var u=1/Math.tan(n/2),o=void 0;t[0]=u/r,t[1]=0,t[2]=0,t[3]=0,t[4]=0,t[5]=u,t[6]=0,t[7]=0,t[8]=0,t[9]=0,t[11]=-1,t[12]=0,t[13]=0,t[15]=0,null!=e&&e!==1/0?(o=1/(a-e),t[10]=(e+a)*o,t[14]=2*e*a*o):(t[10]=-1,t[14]=-2*a);return t},n.perspectiveFromFieldOfView=function(t,n,r,a){var e=Math.tan(n.upDegrees*Math.PI/180),u=Math.tan(n.downDegrees*Math.PI/180),o=Math.tan(n.leftDegrees*Math.PI/180),i=Math.tan(n.rightDegrees*Math.PI/180),s=2/(o+i),c=2/(e+u);return t[0]=s,t[1]=0,t[2]=0,t[3]=0,t[4]=0,t[5]=c,t[6]=0,t[7]=0,t[8]=-(o-i)*s*.5,t[9]=(e-u)*c*.5,t[10]=a/(r-a),t[11]=-1,t[12]=0,t[13]=0,t[14]=a*r/(r-a),t[15]=0,t},n.ortho=function(t,n,r,a,e,u,o){var i=1/(n-r),s=1/(a-e),c=1/(u-o);return t[0]=-2*i,t[1]=0,t[2]=0,t[3]=0,t[4]=0,t[5]=-2*s,t[6]=0,t[7]=0,t[8]=0,t[9]=0,t[10]=2*c,t[11]=0,t[12]=(n+r)*i,t[13]=(e+a)*s,t[14]=(o+u)*c,t[15]=1,t},n.lookAt=function(t,n,r,u){var o=void 0,i=void 0,s=void 0,c=void 0,f=void 0,M=void 0,h=void 0,l=void 0,v=void 0,d=void 0,b=n[0],m=n[1],p=n[2],P=u[0],A=u[1],E=u[2],O=r[0],R=r[1],y=r[2];if(Math.abs(b-O)<a.EPSILON&&Math.abs(m-R)<a.EPSILON&&Math.abs(p-y)<a.EPSILON)return e(t);h=b-O,l=m-R,v=p-y,d=1/Math.sqrt(h*h+l*l+v*v),o=A*(v*=d)-E*(l*=d),i=E*(h*=d)-P*v,s=P*l-A*h,(d=Math.sqrt(o*o+i*i+s*s))?(o*=d=1/d,i*=d,s*=d):(o=0,i=0,s=0);c=l*s-v*i,f=v*o-h*s,M=h*i-l*o,(d=Math.sqrt(c*c+f*f+M*M))?(c*=d=1/d,f*=d,M*=d):(c=0,f=0,M=0);return t[0]=o,t[1]=c,t[2]=h,t[3]=0,t[4]=i,t[5]=f,t[6]=l,t[7]=0,t[8]=s,t[9]=M,t[10]=v,t[11]=0,t[12]=-(o*b+i*m+s*p),t[13]=-(c*b+f*m+M*p),t[14]=-(h*b+l*m+v*p),t[15]=1,t},n.targetTo=function(t,n,r,a){var e=n[0],u=n[1],o=n[2],i=a[0],s=a[1],c=a[2],f=e-r[0],M=u-r[1],h=o-r[2],l=f*f+M*M+h*h;l>0&&(l=1/Math.sqrt(l),f*=l,M*=l,h*=l);var v=s*h-c*M,d=c*f-i*h,b=i*M-s*f;(l=v*v+d*d+b*b)>0&&(l=1/Math.sqrt(l),v*=l,d*=l,b*=l);return t[0]=v,t[1]=d,t[2]=b,t[3]=0,t[4]=M*b-h*d,t[5]=h*v-f*b,t[6]=f*d-M*v,t[7]=0,t[8]=f,t[9]=M,t[10]=h,t[11]=0,t[12]=e,t[13]=u,t[14]=o,t[15]=1,t},n.str=function(t){return"mat4("+t[0]+", "+t[1]+", "+t[2]+", "+t[3]+", "+t[4]+", "+t[5]+", "+t[6]+", "+t[7]+", "+t[8]+", "+t[9]+", "+t[10]+", "+t[11]+", "+t[12]+", "+t[13]+", "+t[14]+", "+t[15]+")"},n.frob=function(t){return Math.sqrt(Math.pow(t[0],2)+Math.pow(t[1],2)+Math.pow(t[2],2)+Math.pow(t[3],2)+Math.pow(t[4],2)+Math.pow(t[5],2)+Math.pow(t[6],2)+Math.pow(t[7],2)+Math.pow(t[8],2)+Math.pow(t[9],2)+Math.pow(t[10],2)+Math.pow(t[11],2)+Math.pow(t[12],2)+Math.pow(t[13],2)+Math.pow(t[14],2)+Math.pow(t[15],2))},n.add=function(t,n,r){return t[0]=n[0]+r[0],t[1]=n[1]+r[1],t[2]=n[2]+r[2],t[3]=n[3]+r[3],t[4]=n[4]+r[4],t[5]=n[5]+r[5],t[6]=n[6]+r[6],t[7]=n[7]+r[7],t[8]=n[8]+r[8],t[9]=n[9]+r[9],t[10]=n[10]+r[10],t[11]=n[11]+r[11],t[12]=n[12]+r[12],t[13]=n[13]+r[13],t[14]=n[14]+r[14],t[15]=n[15]+r[15],t},n.subtract=i,n.multiplyScalar=function(t,n,r){return t[0]=n[0]*r,t[1]=n[1]*r,t[2]=n[2]*r,t[3]=n[3]*r,t[4]=n[4]*r,t[5]=n[5]*r,t[6]=n[6]*r,t[7]=n[7]*r,t[8]=n[8]*r,t[9]=n[9]*r,t[10]=n[10]*r,t[11]=n[11]*r,t[12]=n[12]*r,t[13]=n[13]*r,t[14]=n[14]*r,t[15]=n[15]*r,t},n.multiplyScalarAndAdd=function(t,n,r,a){return t[0]=n[0]+r[0]*a,t[1]=n[1]+r[1]*a,t[2]=n[2]+r[2]*a,t[3]=n[3]+r[3]*a,t[4]=n[4]+r[4]*a,t[5]=n[5]+r[5]*a,t[6]=n[6]+r[6]*a,t[7]=n[7]+r[7]*a,t[8]=n[8]+r[8]*a,t[9]=n[9]+r[9]*a,t[10]=n[10]+r[10]*a,t[11]=n[11]+r[11]*a,t[12]=n[12]+r[12]*a,t[13]=n[13]+r[13]*a,t[14]=n[14]+r[14]*a,t[15]=n[15]+r[15]*a,t},n.exactEquals=function(t,n){return t[0]===n[0]&&t[1]===n[1]&&t[2]===n[2]&&t[3]===n[3]&&t[4]===n[4]&&t[5]===n[5]&&t[6]===n[6]&&t[7]===n[7]&&t[8]===n[8]&&t[9]===n[9]&&t[10]===n[10]&&t[11]===n[11]&&t[12]===n[12]&&t[13]===n[13]&&t[14]===n[14]&&t[15]===n[15]},n.equals=function(t,n){var r=t[0],e=t[1],u=t[2],o=t[3],i=t[4],s=t[5],c=t[6],f=t[7],M=t[8],h=t[9],l=t[10],v=t[11],d=t[12],b=t[13],m=t[14],p=t[15],P=n[0],A=n[1],E=n[2],O=n[3],R=n[4],y=n[5],q=n[6],x=n[7],_=n[8],Y=n[9],L=n[10],S=n[11],w=n[12],I=n[13],N=n[14],g=n[15];return Math.abs(r-P)<=a.EPSILON*Math.max(1,Math.abs(r),Math.abs(P))&&Math.abs(e-A)<=a.EPSILON*Math.max(1,Math.abs(e),Math.abs(A))&&Math.abs(u-E)<=a.EPSILON*Math.max(1,Math.abs(u),Math.abs(E))&&Math.abs(o-O)<=a.EPSILON*Math.max(1,Math.abs(o),Math.abs(O))&&Math.abs(i-R)<=a.EPSILON*Math.max(1,Math.abs(i),Math.abs(R))&&Math.abs(s-y)<=a.EPSILON*Math.max(1,Math.abs(s),Math.abs(y))&&Math.abs(c-q)<=a.EPSILON*Math.max(1,Math.abs(c),Math.abs(q))&&Math.abs(f-x)<=a.EPSILON*Math.max(1,Math.abs(f),Math.abs(x))&&Math.abs(M-_)<=a.EPSILON*Math.max(1,Math.abs(M),Math.abs(_))&&Math.abs(h-Y)<=a.EPSILON*Math.max(1,Math.abs(h),Math.abs(Y))&&Math.abs(l-L)<=a.EPSILON*Math.max(1,Math.abs(l),Math.abs(L))&&Math.abs(v-S)<=a.EPSILON*Math.max(1,Math.abs(v),Math.abs(S))&&Math.abs(d-w)<=a.EPSILON*Math.max(1,Math.abs(d),Math.abs(w))&&Math.abs(b-I)<=a.EPSILON*Math.max(1,Math.abs(b),Math.abs(I))&&Math.abs(m-N)<=a.EPSILON*Math.max(1,Math.abs(m),Math.abs(N))&&Math.abs(p-g)<=a.EPSILON*Math.max(1,Math.abs(p),Math.abs(g))};var a=function(t){if(t&&t.__esModule)return t;var n={};if(null!=t)for(var r in t)Object.prototype.hasOwnProperty.call(t,r)&&(n[r]=t[r]);return n.default=t,n}(r(0));function e(t){return t[0]=1,t[1]=0,t[2]=0,t[3]=0,t[4]=0,t[5]=1,t[6]=0,t[7]=0,t[8]=0,t[9]=0,t[10]=1,t[11]=0,t[12]=0,t[13]=0,t[14]=0,t[15]=1,t}function u(t,n,r){var a=n[0],e=n[1],u=n[2],o=n[3],i=n[4],s=n[5],c=n[6],f=n[7],M=n[8],h=n[9],l=n[10],v=n[11],d=n[12],b=n[13],m=n[14],p=n[15],P=r[0],A=r[1],E=r[2],O=r[3];return t[0]=P*a+A*i+E*M+O*d,t[1]=P*e+A*s+E*h+O*b,t[2]=P*u+A*c+E*l+O*m,t[3]=P*o+A*f+E*v+O*p,P=r[4],A=r[5],E=r[6],O=r[7],t[4]=P*a+A*i+E*M+O*d,t[5]=P*e+A*s+E*h+O*b,t[6]=P*u+A*c+E*l+O*m,t[7]=P*o+A*f+E*v+O*p,P=r[8],A=r[9],E=r[10],O=r[11],t[8]=P*a+A*i+E*M+O*d,t[9]=P*e+A*s+E*h+O*b,t[10]=P*u+A*c+E*l+O*m,t[11]=P*o+A*f+E*v+O*p,P=r[12],A=r[13],E=r[14],O=r[15],t[12]=P*a+A*i+E*M+O*d,t[13]=P*e+A*s+E*h+O*b,t[14]=P*u+A*c+E*l+O*m,t[15]=P*o+A*f+E*v+O*p,t}function o(t,n,r){var a=n[0],e=n[1],u=n[2],o=n[3],i=a+a,s=e+e,c=u+u,f=a*i,M=a*s,h=a*c,l=e*s,v=e*c,d=u*c,b=o*i,m=o*s,p=o*c;return t[0]=1-(l+d),t[1]=M+p,t[2]=h-m,t[3]=0,t[4]=M-p,t[5]=1-(f+d),t[6]=v+b,t[7]=0,t[8]=h+m,t[9]=v-b,t[10]=1-(f+l),t[11]=0,t[12]=r[0],t[13]=r[1],t[14]=r[2],t[15]=1,t}function i(t,n,r){return t[0]=n[0]-r[0],t[1]=n[1]-r[1],t[2]=n[2]-r[2],t[3]=n[3]-r[3],t[4]=n[4]-r[4],t[5]=n[5]-r[5],t[6]=n[6]-r[6],t[7]=n[7]-r[7],t[8]=n[8]-r[8],t[9]=n[9]-r[9],t[10]=n[10]-r[10],t[11]=n[11]-r[11],t[12]=n[12]-r[12],t[13]=n[13]-r[13],t[14]=n[14]-r[14],t[15]=n[15]-r[15],t}n.mul=u,n.sub=i},function(t,n,r){"use strict";Object.defineProperty(n,"__esModule",{value:!0}),n.sub=n.mul=void 0,n.create=function(){var t=new a.ARRAY_TYPE(9);a.ARRAY_TYPE!=Float32Array&&(t[1]=0,t[2]=0,t[3]=0,t[5]=0,t[6]=0,t[7]=0);return t[0]=1,t[4]=1,t[8]=1,t},n.fromMat4=function(t,n){return t[0]=n[0],t[1]=n[1],t[2]=n[2],t[3]=n[4],t[4]=n[5],t[5]=n[6],t[6]=n[8],t[7]=n[9],t[8]=n[10],t},n.clone=function(t){var n=new a.ARRAY_TYPE(9);return n[0]=t[0],n[1]=t[1],n[2]=t[2],n[3]=t[3],n[4]=t[4],n[5]=t[5],n[6]=t[6],n[7]=t[7],n[8]=t[8],n},n.copy=function(t,n){return t[0]=n[0],t[1]=n[1],t[2]=n[2],t[3]=n[3],t[4]=n[4],t[5]=n[5],t[6]=n[6],t[7]=n[7],t[8]=n[8],t},n.fromValues=function(t,n,r,e,u,o,i,s,c){var f=new a.ARRAY_TYPE(9);return f[0]=t,f[1]=n,f[2]=r,f[3]=e,f[4]=u,f[5]=o,f[6]=i,f[7]=s,f[8]=c,f},n.set=function(t,n,r,a,e,u,o,i,s,c){return t[0]=n,t[1]=r,t[2]=a,t[3]=e,t[4]=u,t[5]=o,t[6]=i,t[7]=s,t[8]=c,t},n.identity=function(t){return t[0]=1,t[1]=0,t[2]=0,t[3]=0,t[4]=1,t[5]=0,t[6]=0,t[7]=0,t[8]=1,t},n.transpose=function(t,n){if(t===n){var r=n[1],a=n[2],e=n[5];t[1]=n[3],t[2]=n[6],t[3]=r,t[5]=n[7],t[6]=a,t[7]=e}else t[0]=n[0],t[1]=n[3],t[2]=n[6],t[3]=n[1],t[4]=n[4],t[5]=n[7],t[6]=n[2],t[7]=n[5],t[8]=n[8];return t},n.invert=function(t,n){var r=n[0],a=n[1],e=n[2],u=n[3],o=n[4],i=n[5],s=n[6],c=n[7],f=n[8],M=f*o-i*c,h=-f*u+i*s,l=c*u-o*s,v=r*M+a*h+e*l;if(!v)return null;return v=1/v,t[0]=M*v,t[1]=(-f*a+e*c)*v,t[2]=(i*a-e*o)*v,t[3]=h*v,t[4]=(f*r-e*s)*v,t[5]=(-i*r+e*u)*v,t[6]=l*v,t[7]=(-c*r+a*s)*v,t[8]=(o*r-a*u)*v,t},n.adjoint=function(t,n){var r=n[0],a=n[1],e=n[2],u=n[3],o=n[4],i=n[5],s=n[6],c=n[7],f=n[8];return t[0]=o*f-i*c,t[1]=e*c-a*f,t[2]=a*i-e*o,t[3]=i*s-u*f,t[4]=r*f-e*s,t[5]=e*u-r*i,t[6]=u*c-o*s,t[7]=a*s-r*c,t[8]=r*o-a*u,t},n.determinant=function(t){var n=t[0],r=t[1],a=t[2],e=t[3],u=t[4],o=t[5],i=t[6],s=t[7],c=t[8];return n*(c*u-o*s)+r*(-c*e+o*i)+a*(s*e-u*i)},n.multiply=e,n.translate=function(t,n,r){var a=n[0],e=n[1],u=n[2],o=n[3],i=n[4],s=n[5],c=n[6],f=n[7],M=n[8],h=r[0],l=r[1];return t[0]=a,t[1]=e,t[2]=u,t[3]=o,t[4]=i,t[5]=s,t[6]=h*a+l*o+c,t[7]=h*e+l*i+f,t[8]=h*u+l*s+M,t},n.rotate=function(t,n,r){var a=n[0],e=n[1],u=n[2],o=n[3],i=n[4],s=n[5],c=n[6],f=n[7],M=n[8],h=Math.sin(r),l=Math.cos(r);return t[0]=l*a+h*o,t[1]=l*e+h*i,t[2]=l*u+h*s,t[3]=l*o-h*a,t[4]=l*i-h*e,t[5]=l*s-h*u,t[6]=c,t[7]=f,t[8]=M,t},n.scale=function(t,n,r){var a=r[0],e=r[1];return t[0]=a*n[0],t[1]=a*n[1],t[2]=a*n[2],t[3]=e*n[3],t[4]=e*n[4],t[5]=e*n[5],t[6]=n[6],t[7]=n[7],t[8]=n[8],t},n.fromTranslation=function(t,n){return t[0]=1,t[1]=0,t[2]=0,t[3]=0,t[4]=1,t[5]=0,t[6]=n[0],t[7]=n[1],t[8]=1,t},n.fromRotation=function(t,n){var r=Math.sin(n),a=Math.cos(n);return t[0]=a,t[1]=r,t[2]=0,t[3]=-r,t[4]=a,t[5]=0,t[6]=0,t[7]=0,t[8]=1,t},n.fromScaling=function(t,n){return t[0]=n[0],t[1]=0,t[2]=0,t[3]=0,t[4]=n[1],t[5]=0,t[6]=0,t[7]=0,t[8]=1,t},n.fromMat2d=function(t,n){return t[0]=n[0],t[1]=n[1],t[2]=0,t[3]=n[2],t[4]=n[3],t[5]=0,t[6]=n[4],t[7]=n[5],t[8]=1,t},n.fromQuat=function(t,n){var r=n[0],a=n[1],e=n[2],u=n[3],o=r+r,i=a+a,s=e+e,c=r*o,f=a*o,M=a*i,h=e*o,l=e*i,v=e*s,d=u*o,b=u*i,m=u*s;return t[0]=1-M-v,t[3]=f-m,t[6]=h+b,t[1]=f+m,t[4]=1-c-v,t[7]=l-d,t[2]=h-b,t[5]=l+d,t[8]=1-c-M,t},n.normalFromMat4=function(t,n){var r=n[0],a=n[1],e=n[2],u=n[3],o=n[4],i=n[5],s=n[6],c=n[7],f=n[8],M=n[9],h=n[10],l=n[11],v=n[12],d=n[13],b=n[14],m=n[15],p=r*i-a*o,P=r*s-e*o,A=r*c-u*o,E=a*s-e*i,O=a*c-u*i,R=e*c-u*s,y=f*d-M*v,q=f*b-h*v,x=f*m-l*v,_=M*b-h*d,Y=M*m-l*d,L=h*m-l*b,S=p*L-P*Y+A*_+E*x-O*q+R*y;if(!S)return null;return S=1/S,t[0]=(i*L-s*Y+c*_)*S,t[1]=(s*x-o*L-c*q)*S,t[2]=(o*Y-i*x+c*y)*S,t[3]=(e*Y-a*L-u*_)*S,t[4]=(r*L-e*x+u*q)*S,t[5]=(a*x-r*Y-u*y)*S,t[6]=(d*R-b*O+m*E)*S,t[7]=(b*A-v*R-m*P)*S,t[8]=(v*O-d*A+m*p)*S,t},n.projection=function(t,n,r){return t[0]=2/n,t[1]=0,t[2]=0,t[3]=0,t[4]=-2/r,t[5]=0,t[6]=-1,t[7]=1,t[8]=1,t},n.str=function(t){return"mat3("+t[0]+", "+t[1]+", "+t[2]+", "+t[3]+", "+t[4]+", "+t[5]+", "+t[6]+", "+t[7]+", "+t[8]+")"},n.frob=function(t){return Math.sqrt(Math.pow(t[0],2)+Math.pow(t[1],2)+Math.pow(t[2],2)+Math.pow(t[3],2)+Math.pow(t[4],2)+Math.pow(t[5],2)+Math.pow(t[6],2)+Math.pow(t[7],2)+Math.pow(t[8],2))},n.add=function(t,n,r){return t[0]=n[0]+r[0],t[1]=n[1]+r[1],t[2]=n[2]+r[2],t[3]=n[3]+r[3],t[4]=n[4]+r[4],t[5]=n[5]+r[5],t[6]=n[6]+r[6],t[7]=n[7]+r[7],t[8]=n[8]+r[8],t},n.subtract=u,n.multiplyScalar=function(t,n,r){return t[0]=n[0]*r,t[1]=n[1]*r,t[2]=n[2]*r,t[3]=n[3]*r,t[4]=n[4]*r,t[5]=n[5]*r,t[6]=n[6]*r,t[7]=n[7]*r,t[8]=n[8]*r,t},n.multiplyScalarAndAdd=function(t,n,r,a){return t[0]=n[0]+r[0]*a,t[1]=n[1]+r[1]*a,t[2]=n[2]+r[2]*a,t[3]=n[3]+r[3]*a,t[4]=n[4]+r[4]*a,t[5]=n[5]+r[5]*a,t[6]=n[6]+r[6]*a,t[7]=n[7]+r[7]*a,t[8]=n[8]+r[8]*a,t},n.exactEquals=function(t,n){return t[0]===n[0]&&t[1]===n[1]&&t[2]===n[2]&&t[3]===n[3]&&t[4]===n[4]&&t[5]===n[5]&&t[6]===n[6]&&t[7]===n[7]&&t[8]===n[8]},n.equals=function(t,n){var r=t[0],e=t[1],u=t[2],o=t[3],i=t[4],s=t[5],c=t[6],f=t[7],M=t[8],h=n[0],l=n[1],v=n[2],d=n[3],b=n[4],m=n[5],p=n[6],P=n[7],A=n[8];return Math.abs(r-h)<=a.EPSILON*Math.max(1,Math.abs(r),Math.abs(h))&&Math.abs(e-l)<=a.EPSILON*Math.max(1,Math.abs(e),Math.abs(l))&&Math.abs(u-v)<=a.EPSILON*Math.max(1,Math.abs(u),Math.abs(v))&&Math.abs(o-d)<=a.EPSILON*Math.max(1,Math.abs(o),Math.abs(d))&&Math.abs(i-b)<=a.EPSILON*Math.max(1,Math.abs(i),Math.abs(b))&&Math.abs(s-m)<=a.EPSILON*Math.max(1,Math.abs(s),Math.abs(m))&&Math.abs(c-p)<=a.EPSILON*Math.max(1,Math.abs(c),Math.abs(p))&&Math.abs(f-P)<=a.EPSILON*Math.max(1,Math.abs(f),Math.abs(P))&&Math.abs(M-A)<=a.EPSILON*Math.max(1,Math.abs(M),Math.abs(A))};var a=function(t){if(t&&t.__esModule)return t;var n={};if(null!=t)for(var r in t)Object.prototype.hasOwnProperty.call(t,r)&&(n[r]=t[r]);return n.default=t,n}(r(0));function e(t,n,r){var a=n[0],e=n[1],u=n[2],o=n[3],i=n[4],s=n[5],c=n[6],f=n[7],M=n[8],h=r[0],l=r[1],v=r[2],d=r[3],b=r[4],m=r[5],p=r[6],P=r[7],A=r[8];return t[0]=h*a+l*o+v*c,t[1]=h*e+l*i+v*f,t[2]=h*u+l*s+v*M,t[3]=d*a+b*o+m*c,t[4]=d*e+b*i+m*f,t[5]=d*u+b*s+m*M,t[6]=p*a+P*o+A*c,t[7]=p*e+P*i+A*f,t[8]=p*u+P*s+A*M,t}function u(t,n,r){return t[0]=n[0]-r[0],t[1]=n[1]-r[1],t[2]=n[2]-r[2],t[3]=n[3]-r[3],t[4]=n[4]-r[4],t[5]=n[5]-r[5],t[6]=n[6]-r[6],t[7]=n[7]-r[7],t[8]=n[8]-r[8],t}n.mul=e,n.sub=u},function(t,n,r){"use strict";Object.defineProperty(n,"__esModule",{value:!0}),n.forEach=n.sqrLen=n.sqrDist=n.dist=n.div=n.mul=n.sub=n.len=void 0,n.create=e,n.clone=function(t){var n=new a.ARRAY_TYPE(2);return n[0]=t[0],n[1]=t[1],n},n.fromValues=function(t,n){var r=new a.ARRAY_TYPE(2);return r[0]=t,r[1]=n,r},n.copy=function(t,n){return t[0]=n[0],t[1]=n[1],t},n.set=function(t,n,r){return t[0]=n,t[1]=r,t},n.add=function(t,n,r){return t[0]=n[0]+r[0],t[1]=n[1]+r[1],t},n.subtract=u,n.multiply=o,n.divide=i,n.ceil=function(t,n){return t[0]=Math.ceil(n[0]),t[1]=Math.ceil(n[1]),t},n.floor=function(t,n){return t[0]=Math.floor(n[0]),t[1]=Math.floor(n[1]),t},n.min=function(t,n,r){return t[0]=Math.min(n[0],r[0]),t[1]=Math.min(n[1],r[1]),t},n.max=function(t,n,r){return t[0]=Math.max(n[0],r[0]),t[1]=Math.max(n[1],r[1]),t},n.round=function(t,n){return t[0]=Math.round(n[0]),t[1]=Math.round(n[1]),t},n.scale=function(t,n,r){return t[0]=n[0]*r,t[1]=n[1]*r,t},n.scaleAndAdd=function(t,n,r,a){return t[0]=n[0]+r[0]*a,t[1]=n[1]+r[1]*a,t},n.distance=s,n.squaredDistance=c,n.length=f,n.squaredLength=M,n.negate=function(t,n){return t[0]=-n[0],t[1]=-n[1],t},n.inverse=function(t,n){return t[0]=1/n[0],t[1]=1/n[1],t},n.normalize=function(t,n){var r=n[0],a=n[1],e=r*r+a*a;e>0&&(e=1/Math.sqrt(e),t[0]=n[0]*e,t[1]=n[1]*e);return t},n.dot=function(t,n){return t[0]*n[0]+t[1]*n[1]},n.cross=function(t,n,r){var a=n[0]*r[1]-n[1]*r[0];return t[0]=t[1]=0,t[2]=a,t},n.lerp=function(t,n,r,a){var e=n[0],u=n[1];return t[0]=e+a*(r[0]-e),t[1]=u+a*(r[1]-u),t},n.random=function(t,n){n=n||1;var r=2*a.RANDOM()*Math.PI;return t[0]=Math.cos(r)*n,t[1]=Math.sin(r)*n,t},n.transformMat2=function(t,n,r){var a=n[0],e=n[1];return t[0]=r[0]*a+r[2]*e,t[1]=r[1]*a+r[3]*e,t},n.transformMat2d=function(t,n,r){var a=n[0],e=n[1];return t[0]=r[0]*a+r[2]*e+r[4],t[1]=r[1]*a+r[3]*e+r[5],t},n.transformMat3=function(t,n,r){var a=n[0],e=n[1];return t[0]=r[0]*a+r[3]*e+r[6],t[1]=r[1]*a+r[4]*e+r[7],t},n.transformMat4=function(t,n,r){var a=n[0],e=n[1];return t[0]=r[0]*a+r[4]*e+r[12],t[1]=r[1]*a+r[5]*e+r[13],t},n.rotate=function(t,n,r,a){var e=n[0]-r[0],u=n[1]-r[1],o=Math.sin(a),i=Math.cos(a);return t[0]=e*i-u*o+r[0],t[1]=e*o+u*i+r[1],t},n.angle=function(t,n){var r=t[0],a=t[1],e=n[0],u=n[1],o=r*r+a*a;o>0&&(o=1/Math.sqrt(o));var i=e*e+u*u;i>0&&(i=1/Math.sqrt(i));var s=(r*e+a*u)*o*i;return s>1?0:s<-1?Math.PI:Math.acos(s)},n.str=function(t){return"vec2("+t[0]+", "+t[1]+")"},n.exactEquals=function(t,n){return t[0]===n[0]&&t[1]===n[1]},n.equals=function(t,n){var r=t[0],e=t[1],u=n[0],o=n[1];return Math.abs(r-u)<=a.EPSILON*Math.max(1,Math.abs(r),Math.abs(u))&&Math.abs(e-o)<=a.EPSILON*Math.max(1,Math.abs(e),Math.abs(o))};var a=function(t){if(t&&t.__esModule)return t;var n={};if(null!=t)for(var r in t)Object.prototype.hasOwnProperty.call(t,r)&&(n[r]=t[r]);return n.default=t,n}(r(0));function e(){var t=new a.ARRAY_TYPE(2);return a.ARRAY_TYPE!=Float32Array&&(t[0]=0,t[1]=0),t}function u(t,n,r){return t[0]=n[0]-r[0],t[1]=n[1]-r[1],t}function o(t,n,r){return t[0]=n[0]*r[0],t[1]=n[1]*r[1],t}function i(t,n,r){return t[0]=n[0]/r[0],t[1]=n[1]/r[1],t}function s(t,n){var r=n[0]-t[0],a=n[1]-t[1];return Math.sqrt(r*r+a*a)}function c(t,n){var r=n[0]-t[0],a=n[1]-t[1];return r*r+a*a}function f(t){var n=t[0],r=t[1];return Math.sqrt(n*n+r*r)}function M(t){var n=t[0],r=t[1];return n*n+r*r}n.len=f,n.sub=u,n.mul=o,n.div=i,n.dist=s,n.sqrDist=c,n.sqrLen=M,n.forEach=function(){var t=e();return function(n,r,a,e,u,o){var i=void 0,s=void 0;for(r||(r=2),a||(a=0),s=e?Math.min(e*r+a,n.length):n.length,i=a;i<s;i+=r)t[0]=n[i],t[1]=n[i+1],u(t,t,o),n[i]=t[0],n[i+1]=t[1];return n}}()},function(t,n,r){"use strict";Object.defineProperty(n,"__esModule",{value:!0}),n.sqrLen=n.squaredLength=n.len=n.length=n.dot=n.mul=n.setReal=n.getReal=void 0,n.create=function(){var t=new a.ARRAY_TYPE(8);a.ARRAY_TYPE!=Float32Array&&(t[0]=0,t[1]=0,t[2]=0,t[4]=0,t[5]=0,t[6]=0,t[7]=0);return t[3]=1,t},n.clone=function(t){var n=new a.ARRAY_TYPE(8);return n[0]=t[0],n[1]=t[1],n[2]=t[2],n[3]=t[3],n[4]=t[4],n[5]=t[5],n[6]=t[6],n[7]=t[7],n},n.fromValues=function(t,n,r,e,u,o,i,s){var c=new a.ARRAY_TYPE(8);return c[0]=t,c[1]=n,c[2]=r,c[3]=e,c[4]=u,c[5]=o,c[6]=i,c[7]=s,c},n.fromRotationTranslationValues=function(t,n,r,e,u,o,i){var s=new a.ARRAY_TYPE(8);s[0]=t,s[1]=n,s[2]=r,s[3]=e;var c=.5*u,f=.5*o,M=.5*i;return s[4]=c*e+f*r-M*n,s[5]=f*e+M*t-c*r,s[6]=M*e+c*n-f*t,s[7]=-c*t-f*n-M*r,s},n.fromRotationTranslation=i,n.fromTranslation=function(t,n){return t[0]=0,t[1]=0,t[2]=0,t[3]=1,t[4]=.5*n[0],t[5]=.5*n[1],t[6]=.5*n[2],t[7]=0,t},n.fromRotation=function(t,n){return t[0]=n[0],t[1]=n[1],t[2]=n[2],t[3]=n[3],t[4]=0,t[5]=0,t[6]=0,t[7]=0,t},n.fromMat4=function(t,n){var r=e.create();u.getRotation(r,n);var o=new a.ARRAY_TYPE(3);return u.getTranslation(o,n),i(t,r,o),t},n.copy=s,n.identity=function(t){return t[0]=0,t[1]=0,t[2]=0,t[3]=1,t[4]=0,t[5]=0,t[6]=0,t[7]=0,t},n.set=function(t,n,r,a,e,u,o,i,s){return t[0]=n,t[1]=r,t[2]=a,t[3]=e,t[4]=u,t[5]=o,t[6]=i,t[7]=s,t},n.getDual=function(t,n){return t[0]=n[4],t[1]=n[5],t[2]=n[6],t[3]=n[7],t},n.setDual=function(t,n){return t[4]=n[0],t[5]=n[1],t[6]=n[2],t[7]=n[3],t},n.getTranslation=function(t,n){var r=n[4],a=n[5],e=n[6],u=n[7],o=-n[0],i=-n[1],s=-n[2],c=n[3];return t[0]=2*(r*c+u*o+a*s-e*i),t[1]=2*(a*c+u*i+e*o-r*s),t[2]=2*(e*c+u*s+r*i-a*o),t},n.translate=function(t,n,r){var a=n[0],e=n[1],u=n[2],o=n[3],i=.5*r[0],s=.5*r[1],c=.5*r[2],f=n[4],M=n[5],h=n[6],l=n[7];return t[0]=a,t[1]=e,t[2]=u,t[3]=o,t[4]=o*i+e*c-u*s+f,t[5]=o*s+u*i-a*c+M,t[6]=o*c+a*s-e*i+h,t[7]=-a*i-e*s-u*c+l,t},n.rotateX=function(t,n,r){var a=-n[0],u=-n[1],o=-n[2],i=n[3],s=n[4],c=n[5],f=n[6],M=n[7],h=s*i+M*a+c*o-f*u,l=c*i+M*u+f*a-s*o,v=f*i+M*o+s*u-c*a,d=M*i-s*a-c*u-f*o;return e.rotateX(t,n,r),a=t[0],u=t[1],o=t[2],i=t[3],t[4]=h*i+d*a+l*o-v*u,t[5]=l*i+d*u+v*a-h*o,t[6]=v*i+d*o+h*u-l*a,t[7]=d*i-h*a-l*u-v*o,t},n.rotateY=function(t,n,r){var a=-n[0],u=-n[1],o=-n[2],i=n[3],s=n[4],c=n[5],f=n[6],M=n[7],h=s*i+M*a+c*o-f*u,l=c*i+M*u+f*a-s*o,v=f*i+M*o+s*u-c*a,d=M*i-s*a-c*u-f*o;return e.rotateY(t,n,r),a=t[0],u=t[1],o=t[2],i=t[3],t[4]=h*i+d*a+l*o-v*u,t[5]=l*i+d*u+v*a-h*o,t[6]=v*i+d*o+h*u-l*a,t[7]=d*i-h*a-l*u-v*o,t},n.rotateZ=function(t,n,r){var a=-n[0],u=-n[1],o=-n[2],i=n[3],s=n[4],c=n[5],f=n[6],M=n[7],h=s*i+M*a+c*o-f*u,l=c*i+M*u+f*a-s*o,v=f*i+M*o+s*u-c*a,d=M*i-s*a-c*u-f*o;return e.rotateZ(t,n,r),a=t[0],u=t[1],o=t[2],i=t[3],t[4]=h*i+d*a+l*o-v*u,t[5]=l*i+d*u+v*a-h*o,t[6]=v*i+d*o+h*u-l*a,t[7]=d*i-h*a-l*u-v*o,t},n.rotateByQuatAppend=function(t,n,r){var a=r[0],e=r[1],u=r[2],o=r[3],i=n[0],s=n[1],c=n[2],f=n[3];return t[0]=i*o+f*a+s*u-c*e,t[1]=s*o+f*e+c*a-i*u,t[2]=c*o+f*u+i*e-s*a,t[3]=f*o-i*a-s*e-c*u,i=n[4],s=n[5],c=n[6],f=n[7],t[4]=i*o+f*a+s*u-c*e,t[5]=s*o+f*e+c*a-i*u,t[6]=c*o+f*u+i*e-s*a,t[7]=f*o-i*a-s*e-c*u,t},n.rotateByQuatPrepend=function(t,n,r){var a=n[0],e=n[1],u=n[2],o=n[3],i=r[0],s=r[1],c=r[2],f=r[3];return t[0]=a*f+o*i+e*c-u*s,t[1]=e*f+o*s+u*i-a*c,t[2]=u*f+o*c+a*s-e*i,t[3]=o*f-a*i-e*s-u*c,i=r[4],s=r[5],c=r[6],f=r[7],t[4]=a*f+o*i+e*c-u*s,t[5]=e*f+o*s+u*i-a*c,t[6]=u*f+o*c+a*s-e*i,t[7]=o*f-a*i-e*s-u*c,t},n.rotateAroundAxis=function(t,n,r,e){if(Math.abs(e)<a.EPSILON)return s(t,n);var u=Math.sqrt(r[0]*r[0]+r[1]*r[1]+r[2]*r[2]);e*=.5;var o=Math.sin(e),i=o*r[0]/u,c=o*r[1]/u,f=o*r[2]/u,M=Math.cos(e),h=n[0],l=n[1],v=n[2],d=n[3];t[0]=h*M+d*i+l*f-v*c,t[1]=l*M+d*c+v*i-h*f,t[2]=v*M+d*f+h*c-l*i,t[3]=d*M-h*i-l*c-v*f;var b=n[4],m=n[5],p=n[6],P=n[7];return t[4]=b*M+P*i+m*f-p*c,t[5]=m*M+P*c+p*i-b*f,t[6]=p*M+P*f+b*c-m*i,t[7]=P*M-b*i-m*c-p*f,t},n.add=function(t,n,r){return t[0]=n[0]+r[0],t[1]=n[1]+r[1],t[2]=n[2]+r[2],t[3]=n[3]+r[3],t[4]=n[4]+r[4],t[5]=n[5]+r[5],t[6]=n[6]+r[6],t[7]=n[7]+r[7],t},n.multiply=c,n.scale=function(t,n,r){return t[0]=n[0]*r,t[1]=n[1]*r,t[2]=n[2]*r,t[3]=n[3]*r,t[4]=n[4]*r,t[5]=n[5]*r,t[6]=n[6]*r,t[7]=n[7]*r,t},n.lerp=function(t,n,r,a){var e=1-a;f(n,r)<0&&(a=-a);return t[0]=n[0]*e+r[0]*a,t[1]=n[1]*e+r[1]*a,t[2]=n[2]*e+r[2]*a,t[3]=n[3]*e+r[3]*a,t[4]=n[4]*e+r[4]*a,t[5]=n[5]*e+r[5]*a,t[6]=n[6]*e+r[6]*a,t[7]=n[7]*e+r[7]*a,t},n.invert=function(t,n){var r=h(n);return t[0]=-n[0]/r,t[1]=-n[1]/r,t[2]=-n[2]/r,t[3]=n[3]/r,t[4]=-n[4]/r,t[5]=-n[5]/r,t[6]=-n[6]/r,t[7]=n[7]/r,t},n.conjugate=function(t,n){return t[0]=-n[0],t[1]=-n[1],t[2]=-n[2],t[3]=n[3],t[4]=-n[4],t[5]=-n[5],t[6]=-n[6],t[7]=n[7],t},n.normalize=function(t,n){var r=h(n);if(r>0){r=Math.sqrt(r);var a=n[0]/r,e=n[1]/r,u=n[2]/r,o=n[3]/r,i=n[4],s=n[5],c=n[6],f=n[7],M=a*i+e*s+u*c+o*f;t[0]=a,t[1]=e,t[2]=u,t[3]=o,t[4]=(i-a*M)/r,t[5]=(s-e*M)/r,t[6]=(c-u*M)/r,t[7]=(f-o*M)/r}return t},n.str=function(t){return"quat2("+t[0]+", "+t[1]+", "+t[2]+", "+t[3]+", "+t[4]+", "+t[5]+", "+t[6]+", "+t[7]+")"},n.exactEquals=function(t,n){return t[0]===n[0]&&t[1]===n[1]&&t[2]===n[2]&&t[3]===n[3]&&t[4]===n[4]&&t[5]===n[5]&&t[6]===n[6]&&t[7]===n[7]},n.equals=function(t,n){var r=t[0],e=t[1],u=t[2],o=t[3],i=t[4],s=t[5],c=t[6],f=t[7],M=n[0],h=n[1],l=n[2],v=n[3],d=n[4],b=n[5],m=n[6],p=n[7];return Math.abs(r-M)<=a.EPSILON*Math.max(1,Math.abs(r),Math.abs(M))&&Math.abs(e-h)<=a.EPSILON*Math.max(1,Math.abs(e),Math.abs(h))&&Math.abs(u-l)<=a.EPSILON*Math.max(1,Math.abs(u),Math.abs(l))&&Math.abs(o-v)<=a.EPSILON*Math.max(1,Math.abs(o),Math.abs(v))&&Math.abs(i-d)<=a.EPSILON*Math.max(1,Math.abs(i),Math.abs(d))&&Math.abs(s-b)<=a.EPSILON*Math.max(1,Math.abs(s),Math.abs(b))&&Math.abs(c-m)<=a.EPSILON*Math.max(1,Math.abs(c),Math.abs(m))&&Math.abs(f-p)<=a.EPSILON*Math.max(1,Math.abs(f),Math.abs(p))};var a=o(r(0)),e=o(r(3)),u=o(r(4));function o(t){if(t&&t.__esModule)return t;var n={};if(null!=t)for(var r in t)Object.prototype.hasOwnProperty.call(t,r)&&(n[r]=t[r]);return n.default=t,n}function i(t,n,r){var a=.5*r[0],e=.5*r[1],u=.5*r[2],o=n[0],i=n[1],s=n[2],c=n[3];return t[0]=o,t[1]=i,t[2]=s,t[3]=c,t[4]=a*c+e*s-u*i,t[5]=e*c+u*o-a*s,t[6]=u*c+a*i-e*o,t[7]=-a*o-e*i-u*s,t}function s(t,n){return t[0]=n[0],t[1]=n[1],t[2]=n[2],t[3]=n[3],t[4]=n[4],t[5]=n[5],t[6]=n[6],t[7]=n[7],t}n.getReal=e.copy;n.setReal=e.copy;function c(t,n,r){var a=n[0],e=n[1],u=n[2],o=n[3],i=r[4],s=r[5],c=r[6],f=r[7],M=n[4],h=n[5],l=n[6],v=n[7],d=r[0],b=r[1],m=r[2],p=r[3];return t[0]=a*p+o*d+e*m-u*b,t[1]=e*p+o*b+u*d-a*m,t[2]=u*p+o*m+a*b-e*d,t[3]=o*p-a*d-e*b-u*m,t[4]=a*f+o*i+e*c-u*s+M*p+v*d+h*m-l*b,t[5]=e*f+o*s+u*i-a*c+h*p+v*b+l*d-M*m,t[6]=u*f+o*c+a*s-e*i+l*p+v*m+M*b-h*d,t[7]=o*f-a*i-e*s-u*c+v*p-M*d-h*b-l*m,t}n.mul=c;var f=n.dot=e.dot;var M=n.length=e.length,h=(n.len=M,n.squaredLength=e.squaredLength);n.sqrLen=h},function(t,n,r){"use strict";Object.defineProperty(n,"__esModule",{value:!0}),n.sub=n.mul=void 0,n.create=function(){var t=new a.ARRAY_TYPE(6);a.ARRAY_TYPE!=Float32Array&&(t[1]=0,t[2]=0,t[4]=0,t[5]=0);return t[0]=1,t[3]=1,t},n.clone=function(t){var n=new a.ARRAY_TYPE(6);return n[0]=t[0],n[1]=t[1],n[2]=t[2],n[3]=t[3],n[4]=t[4],n[5]=t[5],n},n.copy=function(t,n){return t[0]=n[0],t[1]=n[1],t[2]=n[2],t[3]=n[3],t[4]=n[4],t[5]=n[5],t},n.identity=function(t){return t[0]=1,t[1]=0,t[2]=0,t[3]=1,t[4]=0,t[5]=0,t},n.fromValues=function(t,n,r,e,u,o){var i=new a.ARRAY_TYPE(6);return i[0]=t,i[1]=n,i[2]=r,i[3]=e,i[4]=u,i[5]=o,i},n.set=function(t,n,r,a,e,u,o){return t[0]=n,t[1]=r,t[2]=a,t[3]=e,t[4]=u,t[5]=o,t},n.invert=function(t,n){var r=n[0],a=n[1],e=n[2],u=n[3],o=n[4],i=n[5],s=r*u-a*e;if(!s)return null;return s=1/s,t[0]=u*s,t[1]=-a*s,t[2]=-e*s,t[3]=r*s,t[4]=(e*i-u*o)*s,t[5]=(a*o-r*i)*s,t},n.determinant=function(t){return t[0]*t[3]-t[1]*t[2]},n.multiply=e,n.rotate=function(t,n,r){var a=n[0],e=n[1],u=n[2],o=n[3],i=n[4],s=n[5],c=Math.sin(r),f=Math.cos(r);return t[0]=a*f+u*c,t[1]=e*f+o*c,t[2]=a*-c+u*f,t[3]=e*-c+o*f,t[4]=i,t[5]=s,t},n.scale=function(t,n,r){var a=n[0],e=n[1],u=n[2],o=n[3],i=n[4],s=n[5],c=r[0],f=r[1];return t[0]=a*c,t[1]=e*c,t[2]=u*f,t[3]=o*f,t[4]=i,t[5]=s,t},n.translate=function(t,n,r){var a=n[0],e=n[1],u=n[2],o=n[3],i=n[4],s=n[5],c=r[0],f=r[1];return t[0]=a,t[1]=e,t[2]=u,t[3]=o,t[4]=a*c+u*f+i,t[5]=e*c+o*f+s,t},n.fromRotation=function(t,n){var r=Math.sin(n),a=Math.cos(n);return t[0]=a,t[1]=r,t[2]=-r,t[3]=a,t[4]=0,t[5]=0,t},n.fromScaling=function(t,n){return t[0]=n[0],t[1]=0,t[2]=0,t[3]=n[1],t[4]=0,t[5]=0,t},n.fromTranslation=function(t,n){return t[0]=1,t[1]=0,t[2]=0,t[3]=1,t[4]=n[0],t[5]=n[1],t},n.str=function(t){return"mat2d("+t[0]+", "+t[1]+", "+t[2]+", "+t[3]+", "+t[4]+", "+t[5]+")"},n.frob=function(t){return Math.sqrt(Math.pow(t[0],2)+Math.pow(t[1],2)+Math.pow(t[2],2)+Math.pow(t[3],2)+Math.pow(t[4],2)+Math.pow(t[5],2)+1)},n.add=function(t,n,r){return t[0]=n[0]+r[0],t[1]=n[1]+r[1],t[2]=n[2]+r[2],t[3]=n[3]+r[3],t[4]=n[4]+r[4],t[5]=n[5]+r[5],t},n.subtract=u,n.multiplyScalar=function(t,n,r){return t[0]=n[0]*r,t[1]=n[1]*r,t[2]=n[2]*r,t[3]=n[3]*r,t[4]=n[4]*r,t[5]=n[5]*r,t},n.multiplyScalarAndAdd=function(t,n,r,a){return t[0]=n[0]+r[0]*a,t[1]=n[1]+r[1]*a,t[2]=n[2]+r[2]*a,t[3]=n[3]+r[3]*a,t[4]=n[4]+r[4]*a,t[5]=n[5]+r[5]*a,t},n.exactEquals=function(t,n){return t[0]===n[0]&&t[1]===n[1]&&t[2]===n[2]&&t[3]===n[3]&&t[4]===n[4]&&t[5]===n[5]},n.equals=function(t,n){var r=t[0],e=t[1],u=t[2],o=t[3],i=t[4],s=t[5],c=n[0],f=n[1],M=n[2],h=n[3],l=n[4],v=n[5];return Math.abs(r-c)<=a.EPSILON*Math.max(1,Math.abs(r),Math.abs(c))&&Math.abs(e-f)<=a.EPSILON*Math.max(1,Math.abs(e),Math.abs(f))&&Math.abs(u-M)<=a.EPSILON*Math.max(1,Math.abs(u),Math.abs(M))&&Math.abs(o-h)<=a.EPSILON*Math.max(1,Math.abs(o),Math.abs(h))&&Math.abs(i-l)<=a.EPSILON*Math.max(1,Math.abs(i),Math.abs(l))&&Math.abs(s-v)<=a.EPSILON*Math.max(1,Math.abs(s),Math.abs(v))};var a=function(t){if(t&&t.__esModule)return t;var n={};if(null!=t)for(var r in t)Object.prototype.hasOwnProperty.call(t,r)&&(n[r]=t[r]);return n.default=t,n}(r(0));function e(t,n,r){var a=n[0],e=n[1],u=n[2],o=n[3],i=n[4],s=n[5],c=r[0],f=r[1],M=r[2],h=r[3],l=r[4],v=r[5];return t[0]=a*c+u*f,t[1]=e*c+o*f,t[2]=a*M+u*h,t[3]=e*M+o*h,t[4]=a*l+u*v+i,t[5]=e*l+o*v+s,t}function u(t,n,r){return t[0]=n[0]-r[0],t[1]=n[1]-r[1],t[2]=n[2]-r[2],t[3]=n[3]-r[3],t[4]=n[4]-r[4],t[5]=n[5]-r[5],t}n.mul=e,n.sub=u},function(t,n,r){"use strict";Object.defineProperty(n,"__esModule",{value:!0}),n.sub=n.mul=void 0,n.create=function(){var t=new a.ARRAY_TYPE(4);a.ARRAY_TYPE!=Float32Array&&(t[1]=0,t[2]=0);return t[0]=1,t[3]=1,t},n.clone=function(t){var n=new a.ARRAY_TYPE(4);return n[0]=t[0],n[1]=t[1],n[2]=t[2],n[3]=t[3],n},n.copy=function(t,n){return t[0]=n[0],t[1]=n[1],t[2]=n[2],t[3]=n[3],t},n.identity=function(t){return t[0]=1,t[1]=0,t[2]=0,t[3]=1,t},n.fromValues=function(t,n,r,e){var u=new a.ARRAY_TYPE(4);return u[0]=t,u[1]=n,u[2]=r,u[3]=e,u},n.set=function(t,n,r,a,e){return t[0]=n,t[1]=r,t[2]=a,t[3]=e,t},n.transpose=function(t,n){if(t===n){var r=n[1];t[1]=n[2],t[2]=r}else t[0]=n[0],t[1]=n[2],t[2]=n[1],t[3]=n[3];return t},n.invert=function(t,n){var r=n[0],a=n[1],e=n[2],u=n[3],o=r*u-e*a;if(!o)return null;return o=1/o,t[0]=u*o,t[1]=-a*o,t[2]=-e*o,t[3]=r*o,t},n.adjoint=function(t,n){var r=n[0];return t[0]=n[3],t[1]=-n[1],t[2]=-n[2],t[3]=r,t},n.determinant=function(t){return t[0]*t[3]-t[2]*t[1]},n.multiply=e,n.rotate=function(t,n,r){var a=n[0],e=n[1],u=n[2],o=n[3],i=Math.sin(r),s=Math.cos(r);return t[0]=a*s+u*i,t[1]=e*s+o*i,t[2]=a*-i+u*s,t[3]=e*-i+o*s,t},n.scale=function(t,n,r){var a=n[0],e=n[1],u=n[2],o=n[3],i=r[0],s=r[1];return t[0]=a*i,t[1]=e*i,t[2]=u*s,t[3]=o*s,t},n.fromRotation=function(t,n){var r=Math.sin(n),a=Math.cos(n);return t[0]=a,t[1]=r,t[2]=-r,t[3]=a,t},n.fromScaling=function(t,n){return t[0]=n[0],t[1]=0,t[2]=0,t[3]=n[1],t},n.str=function(t){return"mat2("+t[0]+", "+t[1]+", "+t[2]+", "+t[3]+")"},n.frob=function(t){return Math.sqrt(Math.pow(t[0],2)+Math.pow(t[1],2)+Math.pow(t[2],2)+Math.pow(t[3],2))},n.LDU=function(t,n,r,a){return t[2]=a[2]/a[0],r[0]=a[0],r[1]=a[1],r[3]=a[3]-t[2]*r[1],[t,n,r]},n.add=function(t,n,r){return t[0]=n[0]+r[0],t[1]=n[1]+r[1],t[2]=n[2]+r[2],t[3]=n[3]+r[3],t},n.subtract=u,n.exactEquals=function(t,n){return t[0]===n[0]&&t[1]===n[1]&&t[2]===n[2]&&t[3]===n[3]},n.equals=function(t,n){var r=t[0],e=t[1],u=t[2],o=t[3],i=n[0],s=n[1],c=n[2],f=n[3];return Math.abs(r-i)<=a.EPSILON*Math.max(1,Math.abs(r),Math.abs(i))&&Math.abs(e-s)<=a.EPSILON*Math.max(1,Math.abs(e),Math.abs(s))&&Math.abs(u-c)<=a.EPSILON*Math.max(1,Math.abs(u),Math.abs(c))&&Math.abs(o-f)<=a.EPSILON*Math.max(1,Math.abs(o),Math.abs(f))},n.multiplyScalar=function(t,n,r){return t[0]=n[0]*r,t[1]=n[1]*r,t[2]=n[2]*r,t[3]=n[3]*r,t},n.multiplyScalarAndAdd=function(t,n,r,a){return t[0]=n[0]+r[0]*a,t[1]=n[1]+r[1]*a,t[2]=n[2]+r[2]*a,t[3]=n[3]+r[3]*a,t};var a=function(t){if(t&&t.__esModule)return t;var n={};if(null!=t)for(var r in t)Object.prototype.hasOwnProperty.call(t,r)&&(n[r]=t[r]);return n.default=t,n}(r(0));function e(t,n,r){var a=n[0],e=n[1],u=n[2],o=n[3],i=r[0],s=r[1],c=r[2],f=r[3];return t[0]=a*i+u*s,t[1]=e*i+o*s,t[2]=a*c+u*f,t[3]=e*c+o*f,t}function u(t,n,r){return t[0]=n[0]-r[0],t[1]=n[1]-r[1],t[2]=n[2]-r[2],t[3]=n[3]-r[3],t}n.mul=e,n.sub=u},function(t,n,r){"use strict";Object.defineProperty(n,"__esModule",{value:!0}),n.vec4=n.vec3=n.vec2=n.quat2=n.quat=n.mat4=n.mat3=n.mat2d=n.mat2=n.glMatrix=void 0;var a=l(r(0)),e=l(r(9)),u=l(r(8)),o=l(r(5)),i=l(r(4)),s=l(r(3)),c=l(r(7)),f=l(r(6)),M=l(r(2)),h=l(r(1));function l(t){if(t&&t.__esModule)return t;var n={};if(null!=t)for(var r in t)Object.prototype.hasOwnProperty.call(t,r)&&(n[r]=t[r]);return n.default=t,n}n.glMatrix=a,n.mat2=e,n.mat2d=u,n.mat3=o,n.mat4=i,n.quat=s,n.quat2=c,n.vec2=f,n.vec3=M,n.vec4=h}])});
 
-/***/ },
+/***/ }),
 /* 5 */
-/***/ function(module, exports) {
-
-	/* Copyright (c) 2015, Brandon Jones, Colin MacKenzie IV.
-	
-	Permission is hereby granted, free of charge, to any person obtaining a copy
-	of this software and associated documentation files (the "Software"), to deal
-	in the Software without restriction, including without limitation the rights
-	to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-	copies of the Software, and to permit persons to whom the Software is
-	furnished to do so, subject to the following conditions:
-	
-	The above copyright notice and this permission notice shall be included in
-	all copies or substantial portions of the Software.
-	
-	THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-	IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-	FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-	AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-	LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-	OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
-	THE SOFTWARE. */
-	
-	/**
-	 * @class Common utilities
-	 * @name glMatrix
-	 */
-	var glMatrix = {};
-	
-	// Configuration Constants
-	glMatrix.EPSILON = 0.000001;
-	glMatrix.ARRAY_TYPE = (typeof Float32Array !== 'undefined') ? Float32Array : Array;
-	glMatrix.RANDOM = Math.random;
-	glMatrix.ENABLE_SIMD = false;
-	
-	// Capability detection
-	glMatrix.SIMD_AVAILABLE = (glMatrix.ARRAY_TYPE === Float32Array) && ('SIMD' in this);
-	glMatrix.USE_SIMD = glMatrix.ENABLE_SIMD && glMatrix.SIMD_AVAILABLE;
-	
-	/**
-	 * Sets the type of array used when creating new vectors and matrices
-	 *
-	 * @param {Type} type Array type, such as Float32Array or Array
-	 */
-	glMatrix.setMatrixArrayType = function(type) {
-	    glMatrix.ARRAY_TYPE = type;
-	}
-	
-	var degree = Math.PI / 180;
-	
-	/**
-	* Convert Degree To Radian
-	*
-	* @param {Number} Angle in Degrees
-	*/
-	glMatrix.toRadian = function(a){
-	     return a * degree;
-	}
-	
-	/**
-	 * Tests whether or not the arguments have approximately the same value, within an absolute
-	 * or relative tolerance of glMatrix.EPSILON (an absolute tolerance is used for values less 
-	 * than or equal to 1.0, and a relative tolerance is used for larger values)
-	 * 
-	 * @param {Number} a The first number to test.
-	 * @param {Number} b The second number to test.
-	 * @returns {Boolean} True if the numbers are approximately equal, false otherwise.
-	 */
-	glMatrix.equals = function(a, b) {
-		return Math.abs(a - b) <= glMatrix.EPSILON*Math.max(1.0, Math.abs(a), Math.abs(b));
-	}
-	
-	module.exports = glMatrix;
-
-
-/***/ },
-/* 6 */
-/***/ function(module, exports, __webpack_require__) {
-
-	/* Copyright (c) 2015, Brandon Jones, Colin MacKenzie IV.
-	
-	Permission is hereby granted, free of charge, to any person obtaining a copy
-	of this software and associated documentation files (the "Software"), to deal
-	in the Software without restriction, including without limitation the rights
-	to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-	copies of the Software, and to permit persons to whom the Software is
-	furnished to do so, subject to the following conditions:
-	
-	The above copyright notice and this permission notice shall be included in
-	all copies or substantial portions of the Software.
-	
-	THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-	IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-	FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-	AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-	LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-	OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
-	THE SOFTWARE. */
-	
-	var glMatrix = __webpack_require__(5);
-	
-	/**
-	 * @class 2x2 Matrix
-	 * @name mat2
-	 */
-	var mat2 = {};
-	
-	/**
-	 * Creates a new identity mat2
-	 *
-	 * @returns {mat2} a new 2x2 matrix
-	 */
-	mat2.create = function() {
-	    var out = new glMatrix.ARRAY_TYPE(4);
-	    out[0] = 1;
-	    out[1] = 0;
-	    out[2] = 0;
-	    out[3] = 1;
-	    return out;
-	};
-	
-	/**
-	 * Creates a new mat2 initialized with values from an existing matrix
-	 *
-	 * @param {mat2} a matrix to clone
-	 * @returns {mat2} a new 2x2 matrix
-	 */
-	mat2.clone = function(a) {
-	    var out = new glMatrix.ARRAY_TYPE(4);
-	    out[0] = a[0];
-	    out[1] = a[1];
-	    out[2] = a[2];
-	    out[3] = a[3];
-	    return out;
-	};
-	
-	/**
-	 * Copy the values from one mat2 to another
-	 *
-	 * @param {mat2} out the receiving matrix
-	 * @param {mat2} a the source matrix
-	 * @returns {mat2} out
-	 */
-	mat2.copy = function(out, a) {
-	    out[0] = a[0];
-	    out[1] = a[1];
-	    out[2] = a[2];
-	    out[3] = a[3];
-	    return out;
-	};
-	
-	/**
-	 * Set a mat2 to the identity matrix
-	 *
-	 * @param {mat2} out the receiving matrix
-	 * @returns {mat2} out
-	 */
-	mat2.identity = function(out) {
-	    out[0] = 1;
-	    out[1] = 0;
-	    out[2] = 0;
-	    out[3] = 1;
-	    return out;
-	};
-	
-	/**
-	 * Create a new mat2 with the given values
-	 *
-	 * @param {Number} m00 Component in column 0, row 0 position (index 0)
-	 * @param {Number} m01 Component in column 0, row 1 position (index 1)
-	 * @param {Number} m10 Component in column 1, row 0 position (index 2)
-	 * @param {Number} m11 Component in column 1, row 1 position (index 3)
-	 * @returns {mat2} out A new 2x2 matrix
-	 */
-	mat2.fromValues = function(m00, m01, m10, m11) {
-	    var out = new glMatrix.ARRAY_TYPE(4);
-	    out[0] = m00;
-	    out[1] = m01;
-	    out[2] = m10;
-	    out[3] = m11;
-	    return out;
-	};
-	
-	/**
-	 * Set the components of a mat2 to the given values
-	 *
-	 * @param {mat2} out the receiving matrix
-	 * @param {Number} m00 Component in column 0, row 0 position (index 0)
-	 * @param {Number} m01 Component in column 0, row 1 position (index 1)
-	 * @param {Number} m10 Component in column 1, row 0 position (index 2)
-	 * @param {Number} m11 Component in column 1, row 1 position (index 3)
-	 * @returns {mat2} out
-	 */
-	mat2.set = function(out, m00, m01, m10, m11) {
-	    out[0] = m00;
-	    out[1] = m01;
-	    out[2] = m10;
-	    out[3] = m11;
-	    return out;
-	};
-	
-	
-	/**
-	 * Transpose the values of a mat2
-	 *
-	 * @param {mat2} out the receiving matrix
-	 * @param {mat2} a the source matrix
-	 * @returns {mat2} out
-	 */
-	mat2.transpose = function(out, a) {
-	    // If we are transposing ourselves we can skip a few steps but have to cache some values
-	    if (out === a) {
-	        var a1 = a[1];
-	        out[1] = a[2];
-	        out[2] = a1;
-	    } else {
-	        out[0] = a[0];
-	        out[1] = a[2];
-	        out[2] = a[1];
-	        out[3] = a[3];
-	    }
-	    
-	    return out;
-	};
-	
-	/**
-	 * Inverts a mat2
-	 *
-	 * @param {mat2} out the receiving matrix
-	 * @param {mat2} a the source matrix
-	 * @returns {mat2} out
-	 */
-	mat2.invert = function(out, a) {
-	    var a0 = a[0], a1 = a[1], a2 = a[2], a3 = a[3],
-	
-	        // Calculate the determinant
-	        det = a0 * a3 - a2 * a1;
-	
-	    if (!det) {
-	        return null;
-	    }
-	    det = 1.0 / det;
-	    
-	    out[0] =  a3 * det;
-	    out[1] = -a1 * det;
-	    out[2] = -a2 * det;
-	    out[3] =  a0 * det;
-	
-	    return out;
-	};
-	
-	/**
-	 * Calculates the adjugate of a mat2
-	 *
-	 * @param {mat2} out the receiving matrix
-	 * @param {mat2} a the source matrix
-	 * @returns {mat2} out
-	 */
-	mat2.adjoint = function(out, a) {
-	    // Caching this value is nessecary if out == a
-	    var a0 = a[0];
-	    out[0] =  a[3];
-	    out[1] = -a[1];
-	    out[2] = -a[2];
-	    out[3] =  a0;
-	
-	    return out;
-	};
-	
-	/**
-	 * Calculates the determinant of a mat2
-	 *
-	 * @param {mat2} a the source matrix
-	 * @returns {Number} determinant of a
-	 */
-	mat2.determinant = function (a) {
-	    return a[0] * a[3] - a[2] * a[1];
-	};
-	
-	/**
-	 * Multiplies two mat2's
-	 *
-	 * @param {mat2} out the receiving matrix
-	 * @param {mat2} a the first operand
-	 * @param {mat2} b the second operand
-	 * @returns {mat2} out
-	 */
-	mat2.multiply = function (out, a, b) {
-	    var a0 = a[0], a1 = a[1], a2 = a[2], a3 = a[3];
-	    var b0 = b[0], b1 = b[1], b2 = b[2], b3 = b[3];
-	    out[0] = a0 * b0 + a2 * b1;
-	    out[1] = a1 * b0 + a3 * b1;
-	    out[2] = a0 * b2 + a2 * b3;
-	    out[3] = a1 * b2 + a3 * b3;
-	    return out;
-	};
-	
-	/**
-	 * Alias for {@link mat2.multiply}
-	 * @function
-	 */
-	mat2.mul = mat2.multiply;
-	
-	/**
-	 * Rotates a mat2 by the given angle
-	 *
-	 * @param {mat2} out the receiving matrix
-	 * @param {mat2} a the matrix to rotate
-	 * @param {Number} rad the angle to rotate the matrix by
-	 * @returns {mat2} out
-	 */
-	mat2.rotate = function (out, a, rad) {
-	    var a0 = a[0], a1 = a[1], a2 = a[2], a3 = a[3],
-	        s = Math.sin(rad),
-	        c = Math.cos(rad);
-	    out[0] = a0 *  c + a2 * s;
-	    out[1] = a1 *  c + a3 * s;
-	    out[2] = a0 * -s + a2 * c;
-	    out[3] = a1 * -s + a3 * c;
-	    return out;
-	};
-	
-	/**
-	 * Scales the mat2 by the dimensions in the given vec2
-	 *
-	 * @param {mat2} out the receiving matrix
-	 * @param {mat2} a the matrix to rotate
-	 * @param {vec2} v the vec2 to scale the matrix by
-	 * @returns {mat2} out
-	 **/
-	mat2.scale = function(out, a, v) {
-	    var a0 = a[0], a1 = a[1], a2 = a[2], a3 = a[3],
-	        v0 = v[0], v1 = v[1];
-	    out[0] = a0 * v0;
-	    out[1] = a1 * v0;
-	    out[2] = a2 * v1;
-	    out[3] = a3 * v1;
-	    return out;
-	};
-	
-	/**
-	 * Creates a matrix from a given angle
-	 * This is equivalent to (but much faster than):
-	 *
-	 *     mat2.identity(dest);
-	 *     mat2.rotate(dest, dest, rad);
-	 *
-	 * @param {mat2} out mat2 receiving operation result
-	 * @param {Number} rad the angle to rotate the matrix by
-	 * @returns {mat2} out
-	 */
-	mat2.fromRotation = function(out, rad) {
-	    var s = Math.sin(rad),
-	        c = Math.cos(rad);
-	    out[0] = c;
-	    out[1] = s;
-	    out[2] = -s;
-	    out[3] = c;
-	    return out;
-	}
-	
-	/**
-	 * Creates a matrix from a vector scaling
-	 * This is equivalent to (but much faster than):
-	 *
-	 *     mat2.identity(dest);
-	 *     mat2.scale(dest, dest, vec);
-	 *
-	 * @param {mat2} out mat2 receiving operation result
-	 * @param {vec2} v Scaling vector
-	 * @returns {mat2} out
-	 */
-	mat2.fromScaling = function(out, v) {
-	    out[0] = v[0];
-	    out[1] = 0;
-	    out[2] = 0;
-	    out[3] = v[1];
-	    return out;
-	}
-	
-	/**
-	 * Returns a string representation of a mat2
-	 *
-	 * @param {mat2} mat matrix to represent as a string
-	 * @returns {String} string representation of the matrix
-	 */
-	mat2.str = function (a) {
-	    return 'mat2(' + a[0] + ', ' + a[1] + ', ' + a[2] + ', ' + a[3] + ')';
-	};
-	
-	/**
-	 * Returns Frobenius norm of a mat2
-	 *
-	 * @param {mat2} a the matrix to calculate Frobenius norm of
-	 * @returns {Number} Frobenius norm
-	 */
-	mat2.frob = function (a) {
-	    return(Math.sqrt(Math.pow(a[0], 2) + Math.pow(a[1], 2) + Math.pow(a[2], 2) + Math.pow(a[3], 2)))
-	};
-	
-	/**
-	 * Returns L, D and U matrices (Lower triangular, Diagonal and Upper triangular) by factorizing the input matrix
-	 * @param {mat2} L the lower triangular matrix 
-	 * @param {mat2} D the diagonal matrix 
-	 * @param {mat2} U the upper triangular matrix 
-	 * @param {mat2} a the input matrix to factorize
-	 */
-	
-	mat2.LDU = function (L, D, U, a) { 
-	    L[2] = a[2]/a[0]; 
-	    U[0] = a[0]; 
-	    U[1] = a[1]; 
-	    U[3] = a[3] - L[2] * U[1]; 
-	    return [L, D, U];       
-	}; 
-	
-	/**
-	 * Adds two mat2's
-	 *
-	 * @param {mat2} out the receiving matrix
-	 * @param {mat2} a the first operand
-	 * @param {mat2} b the second operand
-	 * @returns {mat2} out
-	 */
-	mat2.add = function(out, a, b) {
-	    out[0] = a[0] + b[0];
-	    out[1] = a[1] + b[1];
-	    out[2] = a[2] + b[2];
-	    out[3] = a[3] + b[3];
-	    return out;
-	};
-	
-	/**
-	 * Subtracts matrix b from matrix a
-	 *
-	 * @param {mat2} out the receiving matrix
-	 * @param {mat2} a the first operand
-	 * @param {mat2} b the second operand
-	 * @returns {mat2} out
-	 */
-	mat2.subtract = function(out, a, b) {
-	    out[0] = a[0] - b[0];
-	    out[1] = a[1] - b[1];
-	    out[2] = a[2] - b[2];
-	    out[3] = a[3] - b[3];
-	    return out;
-	};
-	
-	/**
-	 * Alias for {@link mat2.subtract}
-	 * @function
-	 */
-	mat2.sub = mat2.subtract;
-	
-	/**
-	 * Returns whether or not the matrices have exactly the same elements in the same position (when compared with ===)
-	 *
-	 * @param {mat2} a The first matrix.
-	 * @param {mat2} b The second matrix.
-	 * @returns {Boolean} True if the matrices are equal, false otherwise.
-	 */
-	mat2.exactEquals = function (a, b) {
-	    return a[0] === b[0] && a[1] === b[1] && a[2] === b[2] && a[3] === b[3];
-	};
-	
-	/**
-	 * Returns whether or not the matrices have approximately the same elements in the same position.
-	 *
-	 * @param {mat2} a The first matrix.
-	 * @param {mat2} b The second matrix.
-	 * @returns {Boolean} True if the matrices are equal, false otherwise.
-	 */
-	mat2.equals = function (a, b) {
-	    var a0 = a[0], a1 = a[1], a2 = a[2], a3 = a[3];
-	    var b0 = b[0], b1 = b[1], b2 = b[2], b3 = b[3];
-	    return (Math.abs(a0 - b0) <= glMatrix.EPSILON*Math.max(1.0, Math.abs(a0), Math.abs(b0)) &&
-	            Math.abs(a1 - b1) <= glMatrix.EPSILON*Math.max(1.0, Math.abs(a1), Math.abs(b1)) &&
-	            Math.abs(a2 - b2) <= glMatrix.EPSILON*Math.max(1.0, Math.abs(a2), Math.abs(b2)) &&
-	            Math.abs(a3 - b3) <= glMatrix.EPSILON*Math.max(1.0, Math.abs(a3), Math.abs(b3)));
-	};
-	
-	/**
-	 * Multiply each element of the matrix by a scalar.
-	 *
-	 * @param {mat2} out the receiving matrix
-	 * @param {mat2} a the matrix to scale
-	 * @param {Number} b amount to scale the matrix's elements by
-	 * @returns {mat2} out
-	 */
-	mat2.multiplyScalar = function(out, a, b) {
-	    out[0] = a[0] * b;
-	    out[1] = a[1] * b;
-	    out[2] = a[2] * b;
-	    out[3] = a[3] * b;
-	    return out;
-	};
-	
-	/**
-	 * Adds two mat2's after multiplying each element of the second operand by a scalar value.
-	 *
-	 * @param {mat2} out the receiving vector
-	 * @param {mat2} a the first operand
-	 * @param {mat2} b the second operand
-	 * @param {Number} scale the amount to scale b's elements by before adding
-	 * @returns {mat2} out
-	 */
-	mat2.multiplyScalarAndAdd = function(out, a, b, scale) {
-	    out[0] = a[0] + (b[0] * scale);
-	    out[1] = a[1] + (b[1] * scale);
-	    out[2] = a[2] + (b[2] * scale);
-	    out[3] = a[3] + (b[3] * scale);
-	    return out;
-	};
-	
-	module.exports = mat2;
-
-
-/***/ },
-/* 7 */
-/***/ function(module, exports, __webpack_require__) {
-
-	/* Copyright (c) 2015, Brandon Jones, Colin MacKenzie IV.
-	
-	Permission is hereby granted, free of charge, to any person obtaining a copy
-	of this software and associated documentation files (the "Software"), to deal
-	in the Software without restriction, including without limitation the rights
-	to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-	copies of the Software, and to permit persons to whom the Software is
-	furnished to do so, subject to the following conditions:
-	
-	The above copyright notice and this permission notice shall be included in
-	all copies or substantial portions of the Software.
-	
-	THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-	IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-	FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-	AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-	LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-	OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
-	THE SOFTWARE. */
-	
-	var glMatrix = __webpack_require__(5);
-	
-	/**
-	 * @class 2x3 Matrix
-	 * @name mat2d
-	 * 
-	 * @description 
-	 * A mat2d contains six elements defined as:
-	 * <pre>
-	 * [a, c, tx,
-	 *  b, d, ty]
-	 * </pre>
-	 * This is a short form for the 3x3 matrix:
-	 * <pre>
-	 * [a, c, tx,
-	 *  b, d, ty,
-	 *  0, 0, 1]
-	 * </pre>
-	 * The last row is ignored so the array is shorter and operations are faster.
-	 */
-	var mat2d = {};
-	
-	/**
-	 * Creates a new identity mat2d
-	 *
-	 * @returns {mat2d} a new 2x3 matrix
-	 */
-	mat2d.create = function() {
-	    var out = new glMatrix.ARRAY_TYPE(6);
-	    out[0] = 1;
-	    out[1] = 0;
-	    out[2] = 0;
-	    out[3] = 1;
-	    out[4] = 0;
-	    out[5] = 0;
-	    return out;
-	};
-	
-	/**
-	 * Creates a new mat2d initialized with values from an existing matrix
-	 *
-	 * @param {mat2d} a matrix to clone
-	 * @returns {mat2d} a new 2x3 matrix
-	 */
-	mat2d.clone = function(a) {
-	    var out = new glMatrix.ARRAY_TYPE(6);
-	    out[0] = a[0];
-	    out[1] = a[1];
-	    out[2] = a[2];
-	    out[3] = a[3];
-	    out[4] = a[4];
-	    out[5] = a[5];
-	    return out;
-	};
-	
-	/**
-	 * Copy the values from one mat2d to another
-	 *
-	 * @param {mat2d} out the receiving matrix
-	 * @param {mat2d} a the source matrix
-	 * @returns {mat2d} out
-	 */
-	mat2d.copy = function(out, a) {
-	    out[0] = a[0];
-	    out[1] = a[1];
-	    out[2] = a[2];
-	    out[3] = a[3];
-	    out[4] = a[4];
-	    out[5] = a[5];
-	    return out;
-	};
-	
-	/**
-	 * Set a mat2d to the identity matrix
-	 *
-	 * @param {mat2d} out the receiving matrix
-	 * @returns {mat2d} out
-	 */
-	mat2d.identity = function(out) {
-	    out[0] = 1;
-	    out[1] = 0;
-	    out[2] = 0;
-	    out[3] = 1;
-	    out[4] = 0;
-	    out[5] = 0;
-	    return out;
-	};
-	
-	/**
-	 * Create a new mat2d with the given values
-	 *
-	 * @param {Number} a Component A (index 0)
-	 * @param {Number} b Component B (index 1)
-	 * @param {Number} c Component C (index 2)
-	 * @param {Number} d Component D (index 3)
-	 * @param {Number} tx Component TX (index 4)
-	 * @param {Number} ty Component TY (index 5)
-	 * @returns {mat2d} A new mat2d
-	 */
-	mat2d.fromValues = function(a, b, c, d, tx, ty) {
-	    var out = new glMatrix.ARRAY_TYPE(6);
-	    out[0] = a;
-	    out[1] = b;
-	    out[2] = c;
-	    out[3] = d;
-	    out[4] = tx;
-	    out[5] = ty;
-	    return out;
-	};
-	
-	/**
-	 * Set the components of a mat2d to the given values
-	 *
-	 * @param {mat2d} out the receiving matrix
-	 * @param {Number} a Component A (index 0)
-	 * @param {Number} b Component B (index 1)
-	 * @param {Number} c Component C (index 2)
-	 * @param {Number} d Component D (index 3)
-	 * @param {Number} tx Component TX (index 4)
-	 * @param {Number} ty Component TY (index 5)
-	 * @returns {mat2d} out
-	 */
-	mat2d.set = function(out, a, b, c, d, tx, ty) {
-	    out[0] = a;
-	    out[1] = b;
-	    out[2] = c;
-	    out[3] = d;
-	    out[4] = tx;
-	    out[5] = ty;
-	    return out;
-	};
-	
-	/**
-	 * Inverts a mat2d
-	 *
-	 * @param {mat2d} out the receiving matrix
-	 * @param {mat2d} a the source matrix
-	 * @returns {mat2d} out
-	 */
-	mat2d.invert = function(out, a) {
-	    var aa = a[0], ab = a[1], ac = a[2], ad = a[3],
-	        atx = a[4], aty = a[5];
-	
-	    var det = aa * ad - ab * ac;
-	    if(!det){
-	        return null;
-	    }
-	    det = 1.0 / det;
-	
-	    out[0] = ad * det;
-	    out[1] = -ab * det;
-	    out[2] = -ac * det;
-	    out[3] = aa * det;
-	    out[4] = (ac * aty - ad * atx) * det;
-	    out[5] = (ab * atx - aa * aty) * det;
-	    return out;
-	};
-	
-	/**
-	 * Calculates the determinant of a mat2d
-	 *
-	 * @param {mat2d} a the source matrix
-	 * @returns {Number} determinant of a
-	 */
-	mat2d.determinant = function (a) {
-	    return a[0] * a[3] - a[1] * a[2];
-	};
-	
-	/**
-	 * Multiplies two mat2d's
-	 *
-	 * @param {mat2d} out the receiving matrix
-	 * @param {mat2d} a the first operand
-	 * @param {mat2d} b the second operand
-	 * @returns {mat2d} out
-	 */
-	mat2d.multiply = function (out, a, b) {
-	    var a0 = a[0], a1 = a[1], a2 = a[2], a3 = a[3], a4 = a[4], a5 = a[5],
-	        b0 = b[0], b1 = b[1], b2 = b[2], b3 = b[3], b4 = b[4], b5 = b[5];
-	    out[0] = a0 * b0 + a2 * b1;
-	    out[1] = a1 * b0 + a3 * b1;
-	    out[2] = a0 * b2 + a2 * b3;
-	    out[3] = a1 * b2 + a3 * b3;
-	    out[4] = a0 * b4 + a2 * b5 + a4;
-	    out[5] = a1 * b4 + a3 * b5 + a5;
-	    return out;
-	};
-	
-	/**
-	 * Alias for {@link mat2d.multiply}
-	 * @function
-	 */
-	mat2d.mul = mat2d.multiply;
-	
-	/**
-	 * Rotates a mat2d by the given angle
-	 *
-	 * @param {mat2d} out the receiving matrix
-	 * @param {mat2d} a the matrix to rotate
-	 * @param {Number} rad the angle to rotate the matrix by
-	 * @returns {mat2d} out
-	 */
-	mat2d.rotate = function (out, a, rad) {
-	    var a0 = a[0], a1 = a[1], a2 = a[2], a3 = a[3], a4 = a[4], a5 = a[5],
-	        s = Math.sin(rad),
-	        c = Math.cos(rad);
-	    out[0] = a0 *  c + a2 * s;
-	    out[1] = a1 *  c + a3 * s;
-	    out[2] = a0 * -s + a2 * c;
-	    out[3] = a1 * -s + a3 * c;
-	    out[4] = a4;
-	    out[5] = a5;
-	    return out;
-	};
-	
-	/**
-	 * Scales the mat2d by the dimensions in the given vec2
-	 *
-	 * @param {mat2d} out the receiving matrix
-	 * @param {mat2d} a the matrix to translate
-	 * @param {vec2} v the vec2 to scale the matrix by
-	 * @returns {mat2d} out
-	 **/
-	mat2d.scale = function(out, a, v) {
-	    var a0 = a[0], a1 = a[1], a2 = a[2], a3 = a[3], a4 = a[4], a5 = a[5],
-	        v0 = v[0], v1 = v[1];
-	    out[0] = a0 * v0;
-	    out[1] = a1 * v0;
-	    out[2] = a2 * v1;
-	    out[3] = a3 * v1;
-	    out[4] = a4;
-	    out[5] = a5;
-	    return out;
-	};
-	
-	/**
-	 * Translates the mat2d by the dimensions in the given vec2
-	 *
-	 * @param {mat2d} out the receiving matrix
-	 * @param {mat2d} a the matrix to translate
-	 * @param {vec2} v the vec2 to translate the matrix by
-	 * @returns {mat2d} out
-	 **/
-	mat2d.translate = function(out, a, v) {
-	    var a0 = a[0], a1 = a[1], a2 = a[2], a3 = a[3], a4 = a[4], a5 = a[5],
-	        v0 = v[0], v1 = v[1];
-	    out[0] = a0;
-	    out[1] = a1;
-	    out[2] = a2;
-	    out[3] = a3;
-	    out[4] = a0 * v0 + a2 * v1 + a4;
-	    out[5] = a1 * v0 + a3 * v1 + a5;
-	    return out;
-	};
-	
-	/**
-	 * Creates a matrix from a given angle
-	 * This is equivalent to (but much faster than):
-	 *
-	 *     mat2d.identity(dest);
-	 *     mat2d.rotate(dest, dest, rad);
-	 *
-	 * @param {mat2d} out mat2d receiving operation result
-	 * @param {Number} rad the angle to rotate the matrix by
-	 * @returns {mat2d} out
-	 */
-	mat2d.fromRotation = function(out, rad) {
-	    var s = Math.sin(rad), c = Math.cos(rad);
-	    out[0] = c;
-	    out[1] = s;
-	    out[2] = -s;
-	    out[3] = c;
-	    out[4] = 0;
-	    out[5] = 0;
-	    return out;
-	}
-	
-	/**
-	 * Creates a matrix from a vector scaling
-	 * This is equivalent to (but much faster than):
-	 *
-	 *     mat2d.identity(dest);
-	 *     mat2d.scale(dest, dest, vec);
-	 *
-	 * @param {mat2d} out mat2d receiving operation result
-	 * @param {vec2} v Scaling vector
-	 * @returns {mat2d} out
-	 */
-	mat2d.fromScaling = function(out, v) {
-	    out[0] = v[0];
-	    out[1] = 0;
-	    out[2] = 0;
-	    out[3] = v[1];
-	    out[4] = 0;
-	    out[5] = 0;
-	    return out;
-	}
-	
-	/**
-	 * Creates a matrix from a vector translation
-	 * This is equivalent to (but much faster than):
-	 *
-	 *     mat2d.identity(dest);
-	 *     mat2d.translate(dest, dest, vec);
-	 *
-	 * @param {mat2d} out mat2d receiving operation result
-	 * @param {vec2} v Translation vector
-	 * @returns {mat2d} out
-	 */
-	mat2d.fromTranslation = function(out, v) {
-	    out[0] = 1;
-	    out[1] = 0;
-	    out[2] = 0;
-	    out[3] = 1;
-	    out[4] = v[0];
-	    out[5] = v[1];
-	    return out;
-	}
-	
-	/**
-	 * Returns a string representation of a mat2d
-	 *
-	 * @param {mat2d} a matrix to represent as a string
-	 * @returns {String} string representation of the matrix
-	 */
-	mat2d.str = function (a) {
-	    return 'mat2d(' + a[0] + ', ' + a[1] + ', ' + a[2] + ', ' + 
-	                    a[3] + ', ' + a[4] + ', ' + a[5] + ')';
-	};
-	
-	/**
-	 * Returns Frobenius norm of a mat2d
-	 *
-	 * @param {mat2d} a the matrix to calculate Frobenius norm of
-	 * @returns {Number} Frobenius norm
-	 */
-	mat2d.frob = function (a) { 
-	    return(Math.sqrt(Math.pow(a[0], 2) + Math.pow(a[1], 2) + Math.pow(a[2], 2) + Math.pow(a[3], 2) + Math.pow(a[4], 2) + Math.pow(a[5], 2) + 1))
-	}; 
-	
-	/**
-	 * Adds two mat2d's
-	 *
-	 * @param {mat2d} out the receiving matrix
-	 * @param {mat2d} a the first operand
-	 * @param {mat2d} b the second operand
-	 * @returns {mat2d} out
-	 */
-	mat2d.add = function(out, a, b) {
-	    out[0] = a[0] + b[0];
-	    out[1] = a[1] + b[1];
-	    out[2] = a[2] + b[2];
-	    out[3] = a[3] + b[3];
-	    out[4] = a[4] + b[4];
-	    out[5] = a[5] + b[5];
-	    return out;
-	};
-	
-	/**
-	 * Subtracts matrix b from matrix a
-	 *
-	 * @param {mat2d} out the receiving matrix
-	 * @param {mat2d} a the first operand
-	 * @param {mat2d} b the second operand
-	 * @returns {mat2d} out
-	 */
-	mat2d.subtract = function(out, a, b) {
-	    out[0] = a[0] - b[0];
-	    out[1] = a[1] - b[1];
-	    out[2] = a[2] - b[2];
-	    out[3] = a[3] - b[3];
-	    out[4] = a[4] - b[4];
-	    out[5] = a[5] - b[5];
-	    return out;
-	};
-	
-	/**
-	 * Alias for {@link mat2d.subtract}
-	 * @function
-	 */
-	mat2d.sub = mat2d.subtract;
-	
-	/**
-	 * Multiply each element of the matrix by a scalar.
-	 *
-	 * @param {mat2d} out the receiving matrix
-	 * @param {mat2d} a the matrix to scale
-	 * @param {Number} b amount to scale the matrix's elements by
-	 * @returns {mat2d} out
-	 */
-	mat2d.multiplyScalar = function(out, a, b) {
-	    out[0] = a[0] * b;
-	    out[1] = a[1] * b;
-	    out[2] = a[2] * b;
-	    out[3] = a[3] * b;
-	    out[4] = a[4] * b;
-	    out[5] = a[5] * b;
-	    return out;
-	};
-	
-	/**
-	 * Adds two mat2d's after multiplying each element of the second operand by a scalar value.
-	 *
-	 * @param {mat2d} out the receiving vector
-	 * @param {mat2d} a the first operand
-	 * @param {mat2d} b the second operand
-	 * @param {Number} scale the amount to scale b's elements by before adding
-	 * @returns {mat2d} out
-	 */
-	mat2d.multiplyScalarAndAdd = function(out, a, b, scale) {
-	    out[0] = a[0] + (b[0] * scale);
-	    out[1] = a[1] + (b[1] * scale);
-	    out[2] = a[2] + (b[2] * scale);
-	    out[3] = a[3] + (b[3] * scale);
-	    out[4] = a[4] + (b[4] * scale);
-	    out[5] = a[5] + (b[5] * scale);
-	    return out;
-	};
-	
-	/**
-	 * Returns whether or not the matrices have exactly the same elements in the same position (when compared with ===)
-	 *
-	 * @param {mat2d} a The first matrix.
-	 * @param {mat2d} b The second matrix.
-	 * @returns {Boolean} True if the matrices are equal, false otherwise.
-	 */
-	mat2d.exactEquals = function (a, b) {
-	    return a[0] === b[0] && a[1] === b[1] && a[2] === b[2] && a[3] === b[3] && a[4] === b[4] && a[5] === b[5];
-	};
-	
-	/**
-	 * Returns whether or not the matrices have approximately the same elements in the same position.
-	 *
-	 * @param {mat2d} a The first matrix.
-	 * @param {mat2d} b The second matrix.
-	 * @returns {Boolean} True if the matrices are equal, false otherwise.
-	 */
-	mat2d.equals = function (a, b) {
-	    var a0 = a[0], a1 = a[1], a2 = a[2], a3 = a[3], a4 = a[4], a5 = a[5];
-	    var b0 = b[0], b1 = b[1], b2 = b[2], b3 = b[3], b4 = b[4], b5 = b[5];
-	    return (Math.abs(a0 - b0) <= glMatrix.EPSILON*Math.max(1.0, Math.abs(a0), Math.abs(b0)) &&
-	            Math.abs(a1 - b1) <= glMatrix.EPSILON*Math.max(1.0, Math.abs(a1), Math.abs(b1)) &&
-	            Math.abs(a2 - b2) <= glMatrix.EPSILON*Math.max(1.0, Math.abs(a2), Math.abs(b2)) &&
-	            Math.abs(a3 - b3) <= glMatrix.EPSILON*Math.max(1.0, Math.abs(a3), Math.abs(b3)) &&
-	            Math.abs(a4 - b4) <= glMatrix.EPSILON*Math.max(1.0, Math.abs(a4), Math.abs(b4)) &&
-	            Math.abs(a5 - b5) <= glMatrix.EPSILON*Math.max(1.0, Math.abs(a5), Math.abs(b5)));
-	};
-	
-	module.exports = mat2d;
-
-
-/***/ },
-/* 8 */
-/***/ function(module, exports, __webpack_require__) {
-
-	/* Copyright (c) 2015, Brandon Jones, Colin MacKenzie IV.
-	
-	Permission is hereby granted, free of charge, to any person obtaining a copy
-	of this software and associated documentation files (the "Software"), to deal
-	in the Software without restriction, including without limitation the rights
-	to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-	copies of the Software, and to permit persons to whom the Software is
-	furnished to do so, subject to the following conditions:
-	
-	The above copyright notice and this permission notice shall be included in
-	all copies or substantial portions of the Software.
-	
-	THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-	IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-	FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-	AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-	LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-	OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
-	THE SOFTWARE. */
-	
-	var glMatrix = __webpack_require__(5);
-	
-	/**
-	 * @class 3x3 Matrix
-	 * @name mat3
-	 */
-	var mat3 = {};
-	
-	/**
-	 * Creates a new identity mat3
-	 *
-	 * @returns {mat3} a new 3x3 matrix
-	 */
-	mat3.create = function() {
-	    var out = new glMatrix.ARRAY_TYPE(9);
-	    out[0] = 1;
-	    out[1] = 0;
-	    out[2] = 0;
-	    out[3] = 0;
-	    out[4] = 1;
-	    out[5] = 0;
-	    out[6] = 0;
-	    out[7] = 0;
-	    out[8] = 1;
-	    return out;
-	};
-	
-	/**
-	 * Copies the upper-left 3x3 values into the given mat3.
-	 *
-	 * @param {mat3} out the receiving 3x3 matrix
-	 * @param {mat4} a   the source 4x4 matrix
-	 * @returns {mat3} out
-	 */
-	mat3.fromMat4 = function(out, a) {
-	    out[0] = a[0];
-	    out[1] = a[1];
-	    out[2] = a[2];
-	    out[3] = a[4];
-	    out[4] = a[5];
-	    out[5] = a[6];
-	    out[6] = a[8];
-	    out[7] = a[9];
-	    out[8] = a[10];
-	    return out;
-	};
-	
-	/**
-	 * Creates a new mat3 initialized with values from an existing matrix
-	 *
-	 * @param {mat3} a matrix to clone
-	 * @returns {mat3} a new 3x3 matrix
-	 */
-	mat3.clone = function(a) {
-	    var out = new glMatrix.ARRAY_TYPE(9);
-	    out[0] = a[0];
-	    out[1] = a[1];
-	    out[2] = a[2];
-	    out[3] = a[3];
-	    out[4] = a[4];
-	    out[5] = a[5];
-	    out[6] = a[6];
-	    out[7] = a[7];
-	    out[8] = a[8];
-	    return out;
-	};
-	
-	/**
-	 * Copy the values from one mat3 to another
-	 *
-	 * @param {mat3} out the receiving matrix
-	 * @param {mat3} a the source matrix
-	 * @returns {mat3} out
-	 */
-	mat3.copy = function(out, a) {
-	    out[0] = a[0];
-	    out[1] = a[1];
-	    out[2] = a[2];
-	    out[3] = a[3];
-	    out[4] = a[4];
-	    out[5] = a[5];
-	    out[6] = a[6];
-	    out[7] = a[7];
-	    out[8] = a[8];
-	    return out;
-	};
-	
-	/**
-	 * Create a new mat3 with the given values
-	 *
-	 * @param {Number} m00 Component in column 0, row 0 position (index 0)
-	 * @param {Number} m01 Component in column 0, row 1 position (index 1)
-	 * @param {Number} m02 Component in column 0, row 2 position (index 2)
-	 * @param {Number} m10 Component in column 1, row 0 position (index 3)
-	 * @param {Number} m11 Component in column 1, row 1 position (index 4)
-	 * @param {Number} m12 Component in column 1, row 2 position (index 5)
-	 * @param {Number} m20 Component in column 2, row 0 position (index 6)
-	 * @param {Number} m21 Component in column 2, row 1 position (index 7)
-	 * @param {Number} m22 Component in column 2, row 2 position (index 8)
-	 * @returns {mat3} A new mat3
-	 */
-	mat3.fromValues = function(m00, m01, m02, m10, m11, m12, m20, m21, m22) {
-	    var out = new glMatrix.ARRAY_TYPE(9);
-	    out[0] = m00;
-	    out[1] = m01;
-	    out[2] = m02;
-	    out[3] = m10;
-	    out[4] = m11;
-	    out[5] = m12;
-	    out[6] = m20;
-	    out[7] = m21;
-	    out[8] = m22;
-	    return out;
-	};
-	
-	/**
-	 * Set the components of a mat3 to the given values
-	 *
-	 * @param {mat3} out the receiving matrix
-	 * @param {Number} m00 Component in column 0, row 0 position (index 0)
-	 * @param {Number} m01 Component in column 0, row 1 position (index 1)
-	 * @param {Number} m02 Component in column 0, row 2 position (index 2)
-	 * @param {Number} m10 Component in column 1, row 0 position (index 3)
-	 * @param {Number} m11 Component in column 1, row 1 position (index 4)
-	 * @param {Number} m12 Component in column 1, row 2 position (index 5)
-	 * @param {Number} m20 Component in column 2, row 0 position (index 6)
-	 * @param {Number} m21 Component in column 2, row 1 position (index 7)
-	 * @param {Number} m22 Component in column 2, row 2 position (index 8)
-	 * @returns {mat3} out
-	 */
-	mat3.set = function(out, m00, m01, m02, m10, m11, m12, m20, m21, m22) {
-	    out[0] = m00;
-	    out[1] = m01;
-	    out[2] = m02;
-	    out[3] = m10;
-	    out[4] = m11;
-	    out[5] = m12;
-	    out[6] = m20;
-	    out[7] = m21;
-	    out[8] = m22;
-	    return out;
-	};
-	
-	/**
-	 * Set a mat3 to the identity matrix
-	 *
-	 * @param {mat3} out the receiving matrix
-	 * @returns {mat3} out
-	 */
-	mat3.identity = function(out) {
-	    out[0] = 1;
-	    out[1] = 0;
-	    out[2] = 0;
-	    out[3] = 0;
-	    out[4] = 1;
-	    out[5] = 0;
-	    out[6] = 0;
-	    out[7] = 0;
-	    out[8] = 1;
-	    return out;
-	};
-	
-	/**
-	 * Transpose the values of a mat3
-	 *
-	 * @param {mat3} out the receiving matrix
-	 * @param {mat3} a the source matrix
-	 * @returns {mat3} out
-	 */
-	mat3.transpose = function(out, a) {
-	    // If we are transposing ourselves we can skip a few steps but have to cache some values
-	    if (out === a) {
-	        var a01 = a[1], a02 = a[2], a12 = a[5];
-	        out[1] = a[3];
-	        out[2] = a[6];
-	        out[3] = a01;
-	        out[5] = a[7];
-	        out[6] = a02;
-	        out[7] = a12;
-	    } else {
-	        out[0] = a[0];
-	        out[1] = a[3];
-	        out[2] = a[6];
-	        out[3] = a[1];
-	        out[4] = a[4];
-	        out[5] = a[7];
-	        out[6] = a[2];
-	        out[7] = a[5];
-	        out[8] = a[8];
-	    }
-	    
-	    return out;
-	};
-	
-	/**
-	 * Inverts a mat3
-	 *
-	 * @param {mat3} out the receiving matrix
-	 * @param {mat3} a the source matrix
-	 * @returns {mat3} out
-	 */
-	mat3.invert = function(out, a) {
-	    var a00 = a[0], a01 = a[1], a02 = a[2],
-	        a10 = a[3], a11 = a[4], a12 = a[5],
-	        a20 = a[6], a21 = a[7], a22 = a[8],
-	
-	        b01 = a22 * a11 - a12 * a21,
-	        b11 = -a22 * a10 + a12 * a20,
-	        b21 = a21 * a10 - a11 * a20,
-	
-	        // Calculate the determinant
-	        det = a00 * b01 + a01 * b11 + a02 * b21;
-	
-	    if (!det) { 
-	        return null; 
-	    }
-	    det = 1.0 / det;
-	
-	    out[0] = b01 * det;
-	    out[1] = (-a22 * a01 + a02 * a21) * det;
-	    out[2] = (a12 * a01 - a02 * a11) * det;
-	    out[3] = b11 * det;
-	    out[4] = (a22 * a00 - a02 * a20) * det;
-	    out[5] = (-a12 * a00 + a02 * a10) * det;
-	    out[6] = b21 * det;
-	    out[7] = (-a21 * a00 + a01 * a20) * det;
-	    out[8] = (a11 * a00 - a01 * a10) * det;
-	    return out;
-	};
-	
-	/**
-	 * Calculates the adjugate of a mat3
-	 *
-	 * @param {mat3} out the receiving matrix
-	 * @param {mat3} a the source matrix
-	 * @returns {mat3} out
-	 */
-	mat3.adjoint = function(out, a) {
-	    var a00 = a[0], a01 = a[1], a02 = a[2],
-	        a10 = a[3], a11 = a[4], a12 = a[5],
-	        a20 = a[6], a21 = a[7], a22 = a[8];
-	
-	    out[0] = (a11 * a22 - a12 * a21);
-	    out[1] = (a02 * a21 - a01 * a22);
-	    out[2] = (a01 * a12 - a02 * a11);
-	    out[3] = (a12 * a20 - a10 * a22);
-	    out[4] = (a00 * a22 - a02 * a20);
-	    out[5] = (a02 * a10 - a00 * a12);
-	    out[6] = (a10 * a21 - a11 * a20);
-	    out[7] = (a01 * a20 - a00 * a21);
-	    out[8] = (a00 * a11 - a01 * a10);
-	    return out;
-	};
-	
-	/**
-	 * Calculates the determinant of a mat3
-	 *
-	 * @param {mat3} a the source matrix
-	 * @returns {Number} determinant of a
-	 */
-	mat3.determinant = function (a) {
-	    var a00 = a[0], a01 = a[1], a02 = a[2],
-	        a10 = a[3], a11 = a[4], a12 = a[5],
-	        a20 = a[6], a21 = a[7], a22 = a[8];
-	
-	    return a00 * (a22 * a11 - a12 * a21) + a01 * (-a22 * a10 + a12 * a20) + a02 * (a21 * a10 - a11 * a20);
-	};
-	
-	/**
-	 * Multiplies two mat3's
-	 *
-	 * @param {mat3} out the receiving matrix
-	 * @param {mat3} a the first operand
-	 * @param {mat3} b the second operand
-	 * @returns {mat3} out
-	 */
-	mat3.multiply = function (out, a, b) {
-	    var a00 = a[0], a01 = a[1], a02 = a[2],
-	        a10 = a[3], a11 = a[4], a12 = a[5],
-	        a20 = a[6], a21 = a[7], a22 = a[8],
-	
-	        b00 = b[0], b01 = b[1], b02 = b[2],
-	        b10 = b[3], b11 = b[4], b12 = b[5],
-	        b20 = b[6], b21 = b[7], b22 = b[8];
-	
-	    out[0] = b00 * a00 + b01 * a10 + b02 * a20;
-	    out[1] = b00 * a01 + b01 * a11 + b02 * a21;
-	    out[2] = b00 * a02 + b01 * a12 + b02 * a22;
-	
-	    out[3] = b10 * a00 + b11 * a10 + b12 * a20;
-	    out[4] = b10 * a01 + b11 * a11 + b12 * a21;
-	    out[5] = b10 * a02 + b11 * a12 + b12 * a22;
-	
-	    out[6] = b20 * a00 + b21 * a10 + b22 * a20;
-	    out[7] = b20 * a01 + b21 * a11 + b22 * a21;
-	    out[8] = b20 * a02 + b21 * a12 + b22 * a22;
-	    return out;
-	};
-	
-	/**
-	 * Alias for {@link mat3.multiply}
-	 * @function
-	 */
-	mat3.mul = mat3.multiply;
-	
-	/**
-	 * Translate a mat3 by the given vector
-	 *
-	 * @param {mat3} out the receiving matrix
-	 * @param {mat3} a the matrix to translate
-	 * @param {vec2} v vector to translate by
-	 * @returns {mat3} out
-	 */
-	mat3.translate = function(out, a, v) {
-	    var a00 = a[0], a01 = a[1], a02 = a[2],
-	        a10 = a[3], a11 = a[4], a12 = a[5],
-	        a20 = a[6], a21 = a[7], a22 = a[8],
-	        x = v[0], y = v[1];
-	
-	    out[0] = a00;
-	    out[1] = a01;
-	    out[2] = a02;
-	
-	    out[3] = a10;
-	    out[4] = a11;
-	    out[5] = a12;
-	
-	    out[6] = x * a00 + y * a10 + a20;
-	    out[7] = x * a01 + y * a11 + a21;
-	    out[8] = x * a02 + y * a12 + a22;
-	    return out;
-	};
-	
-	/**
-	 * Rotates a mat3 by the given angle
-	 *
-	 * @param {mat3} out the receiving matrix
-	 * @param {mat3} a the matrix to rotate
-	 * @param {Number} rad the angle to rotate the matrix by
-	 * @returns {mat3} out
-	 */
-	mat3.rotate = function (out, a, rad) {
-	    var a00 = a[0], a01 = a[1], a02 = a[2],
-	        a10 = a[3], a11 = a[4], a12 = a[5],
-	        a20 = a[6], a21 = a[7], a22 = a[8],
-	
-	        s = Math.sin(rad),
-	        c = Math.cos(rad);
-	
-	    out[0] = c * a00 + s * a10;
-	    out[1] = c * a01 + s * a11;
-	    out[2] = c * a02 + s * a12;
-	
-	    out[3] = c * a10 - s * a00;
-	    out[4] = c * a11 - s * a01;
-	    out[5] = c * a12 - s * a02;
-	
-	    out[6] = a20;
-	    out[7] = a21;
-	    out[8] = a22;
-	    return out;
-	};
-	
-	/**
-	 * Scales the mat3 by the dimensions in the given vec2
-	 *
-	 * @param {mat3} out the receiving matrix
-	 * @param {mat3} a the matrix to rotate
-	 * @param {vec2} v the vec2 to scale the matrix by
-	 * @returns {mat3} out
-	 **/
-	mat3.scale = function(out, a, v) {
-	    var x = v[0], y = v[1];
-	
-	    out[0] = x * a[0];
-	    out[1] = x * a[1];
-	    out[2] = x * a[2];
-	
-	    out[3] = y * a[3];
-	    out[4] = y * a[4];
-	    out[5] = y * a[5];
-	
-	    out[6] = a[6];
-	    out[7] = a[7];
-	    out[8] = a[8];
-	    return out;
-	};
-	
-	/**
-	 * Creates a matrix from a vector translation
-	 * This is equivalent to (but much faster than):
-	 *
-	 *     mat3.identity(dest);
-	 *     mat3.translate(dest, dest, vec);
-	 *
-	 * @param {mat3} out mat3 receiving operation result
-	 * @param {vec2} v Translation vector
-	 * @returns {mat3} out
-	 */
-	mat3.fromTranslation = function(out, v) {
-	    out[0] = 1;
-	    out[1] = 0;
-	    out[2] = 0;
-	    out[3] = 0;
-	    out[4] = 1;
-	    out[5] = 0;
-	    out[6] = v[0];
-	    out[7] = v[1];
-	    out[8] = 1;
-	    return out;
-	}
-	
-	/**
-	 * Creates a matrix from a given angle
-	 * This is equivalent to (but much faster than):
-	 *
-	 *     mat3.identity(dest);
-	 *     mat3.rotate(dest, dest, rad);
-	 *
-	 * @param {mat3} out mat3 receiving operation result
-	 * @param {Number} rad the angle to rotate the matrix by
-	 * @returns {mat3} out
-	 */
-	mat3.fromRotation = function(out, rad) {
-	    var s = Math.sin(rad), c = Math.cos(rad);
-	
-	    out[0] = c;
-	    out[1] = s;
-	    out[2] = 0;
-	
-	    out[3] = -s;
-	    out[4] = c;
-	    out[5] = 0;
-	
-	    out[6] = 0;
-	    out[7] = 0;
-	    out[8] = 1;
-	    return out;
-	}
-	
-	/**
-	 * Creates a matrix from a vector scaling
-	 * This is equivalent to (but much faster than):
-	 *
-	 *     mat3.identity(dest);
-	 *     mat3.scale(dest, dest, vec);
-	 *
-	 * @param {mat3} out mat3 receiving operation result
-	 * @param {vec2} v Scaling vector
-	 * @returns {mat3} out
-	 */
-	mat3.fromScaling = function(out, v) {
-	    out[0] = v[0];
-	    out[1] = 0;
-	    out[2] = 0;
-	
-	    out[3] = 0;
-	    out[4] = v[1];
-	    out[5] = 0;
-	
-	    out[6] = 0;
-	    out[7] = 0;
-	    out[8] = 1;
-	    return out;
-	}
-	
-	/**
-	 * Copies the values from a mat2d into a mat3
-	 *
-	 * @param {mat3} out the receiving matrix
-	 * @param {mat2d} a the matrix to copy
-	 * @returns {mat3} out
-	 **/
-	mat3.fromMat2d = function(out, a) {
-	    out[0] = a[0];
-	    out[1] = a[1];
-	    out[2] = 0;
-	
-	    out[3] = a[2];
-	    out[4] = a[3];
-	    out[5] = 0;
-	
-	    out[6] = a[4];
-	    out[7] = a[5];
-	    out[8] = 1;
-	    return out;
-	};
-	
-	/**
-	* Calculates a 3x3 matrix from the given quaternion
-	*
-	* @param {mat3} out mat3 receiving operation result
-	* @param {quat} q Quaternion to create matrix from
-	*
-	* @returns {mat3} out
-	*/
-	mat3.fromQuat = function (out, q) {
-	    var x = q[0], y = q[1], z = q[2], w = q[3],
-	        x2 = x + x,
-	        y2 = y + y,
-	        z2 = z + z,
-	
-	        xx = x * x2,
-	        yx = y * x2,
-	        yy = y * y2,
-	        zx = z * x2,
-	        zy = z * y2,
-	        zz = z * z2,
-	        wx = w * x2,
-	        wy = w * y2,
-	        wz = w * z2;
-	
-	    out[0] = 1 - yy - zz;
-	    out[3] = yx - wz;
-	    out[6] = zx + wy;
-	
-	    out[1] = yx + wz;
-	    out[4] = 1 - xx - zz;
-	    out[7] = zy - wx;
-	
-	    out[2] = zx - wy;
-	    out[5] = zy + wx;
-	    out[8] = 1 - xx - yy;
-	
-	    return out;
-	};
-	
-	/**
-	* Calculates a 3x3 normal matrix (transpose inverse) from the 4x4 matrix
-	*
-	* @param {mat3} out mat3 receiving operation result
-	* @param {mat4} a Mat4 to derive the normal matrix from
-	*
-	* @returns {mat3} out
-	*/
-	mat3.normalFromMat4 = function (out, a) {
-	    var a00 = a[0], a01 = a[1], a02 = a[2], a03 = a[3],
-	        a10 = a[4], a11 = a[5], a12 = a[6], a13 = a[7],
-	        a20 = a[8], a21 = a[9], a22 = a[10], a23 = a[11],
-	        a30 = a[12], a31 = a[13], a32 = a[14], a33 = a[15],
-	
-	        b00 = a00 * a11 - a01 * a10,
-	        b01 = a00 * a12 - a02 * a10,
-	        b02 = a00 * a13 - a03 * a10,
-	        b03 = a01 * a12 - a02 * a11,
-	        b04 = a01 * a13 - a03 * a11,
-	        b05 = a02 * a13 - a03 * a12,
-	        b06 = a20 * a31 - a21 * a30,
-	        b07 = a20 * a32 - a22 * a30,
-	        b08 = a20 * a33 - a23 * a30,
-	        b09 = a21 * a32 - a22 * a31,
-	        b10 = a21 * a33 - a23 * a31,
-	        b11 = a22 * a33 - a23 * a32,
-	
-	        // Calculate the determinant
-	        det = b00 * b11 - b01 * b10 + b02 * b09 + b03 * b08 - b04 * b07 + b05 * b06;
-	
-	    if (!det) { 
-	        return null; 
-	    }
-	    det = 1.0 / det;
-	
-	    out[0] = (a11 * b11 - a12 * b10 + a13 * b09) * det;
-	    out[1] = (a12 * b08 - a10 * b11 - a13 * b07) * det;
-	    out[2] = (a10 * b10 - a11 * b08 + a13 * b06) * det;
-	
-	    out[3] = (a02 * b10 - a01 * b11 - a03 * b09) * det;
-	    out[4] = (a00 * b11 - a02 * b08 + a03 * b07) * det;
-	    out[5] = (a01 * b08 - a00 * b10 - a03 * b06) * det;
-	
-	    out[6] = (a31 * b05 - a32 * b04 + a33 * b03) * det;
-	    out[7] = (a32 * b02 - a30 * b05 - a33 * b01) * det;
-	    out[8] = (a30 * b04 - a31 * b02 + a33 * b00) * det;
-	
-	    return out;
-	};
-	
-	/**
-	 * Returns a string representation of a mat3
-	 *
-	 * @param {mat3} mat matrix to represent as a string
-	 * @returns {String} string representation of the matrix
-	 */
-	mat3.str = function (a) {
-	    return 'mat3(' + a[0] + ', ' + a[1] + ', ' + a[2] + ', ' + 
-	                    a[3] + ', ' + a[4] + ', ' + a[5] + ', ' + 
-	                    a[6] + ', ' + a[7] + ', ' + a[8] + ')';
-	};
-	
-	/**
-	 * Returns Frobenius norm of a mat3
-	 *
-	 * @param {mat3} a the matrix to calculate Frobenius norm of
-	 * @returns {Number} Frobenius norm
-	 */
-	mat3.frob = function (a) {
-	    return(Math.sqrt(Math.pow(a[0], 2) + Math.pow(a[1], 2) + Math.pow(a[2], 2) + Math.pow(a[3], 2) + Math.pow(a[4], 2) + Math.pow(a[5], 2) + Math.pow(a[6], 2) + Math.pow(a[7], 2) + Math.pow(a[8], 2)))
-	};
-	
-	/**
-	 * Adds two mat3's
-	 *
-	 * @param {mat3} out the receiving matrix
-	 * @param {mat3} a the first operand
-	 * @param {mat3} b the second operand
-	 * @returns {mat3} out
-	 */
-	mat3.add = function(out, a, b) {
-	    out[0] = a[0] + b[0];
-	    out[1] = a[1] + b[1];
-	    out[2] = a[2] + b[2];
-	    out[3] = a[3] + b[3];
-	    out[4] = a[4] + b[4];
-	    out[5] = a[5] + b[5];
-	    out[6] = a[6] + b[6];
-	    out[7] = a[7] + b[7];
-	    out[8] = a[8] + b[8];
-	    return out;
-	};
-	
-	/**
-	 * Subtracts matrix b from matrix a
-	 *
-	 * @param {mat3} out the receiving matrix
-	 * @param {mat3} a the first operand
-	 * @param {mat3} b the second operand
-	 * @returns {mat3} out
-	 */
-	mat3.subtract = function(out, a, b) {
-	    out[0] = a[0] - b[0];
-	    out[1] = a[1] - b[1];
-	    out[2] = a[2] - b[2];
-	    out[3] = a[3] - b[3];
-	    out[4] = a[4] - b[4];
-	    out[5] = a[5] - b[5];
-	    out[6] = a[6] - b[6];
-	    out[7] = a[7] - b[7];
-	    out[8] = a[8] - b[8];
-	    return out;
-	};
-	
-	/**
-	 * Alias for {@link mat3.subtract}
-	 * @function
-	 */
-	mat3.sub = mat3.subtract;
-	
-	/**
-	 * Multiply each element of the matrix by a scalar.
-	 *
-	 * @param {mat3} out the receiving matrix
-	 * @param {mat3} a the matrix to scale
-	 * @param {Number} b amount to scale the matrix's elements by
-	 * @returns {mat3} out
-	 */
-	mat3.multiplyScalar = function(out, a, b) {
-	    out[0] = a[0] * b;
-	    out[1] = a[1] * b;
-	    out[2] = a[2] * b;
-	    out[3] = a[3] * b;
-	    out[4] = a[4] * b;
-	    out[5] = a[5] * b;
-	    out[6] = a[6] * b;
-	    out[7] = a[7] * b;
-	    out[8] = a[8] * b;
-	    return out;
-	};
-	
-	/**
-	 * Adds two mat3's after multiplying each element of the second operand by a scalar value.
-	 *
-	 * @param {mat3} out the receiving vector
-	 * @param {mat3} a the first operand
-	 * @param {mat3} b the second operand
-	 * @param {Number} scale the amount to scale b's elements by before adding
-	 * @returns {mat3} out
-	 */
-	mat3.multiplyScalarAndAdd = function(out, a, b, scale) {
-	    out[0] = a[0] + (b[0] * scale);
-	    out[1] = a[1] + (b[1] * scale);
-	    out[2] = a[2] + (b[2] * scale);
-	    out[3] = a[3] + (b[3] * scale);
-	    out[4] = a[4] + (b[4] * scale);
-	    out[5] = a[5] + (b[5] * scale);
-	    out[6] = a[6] + (b[6] * scale);
-	    out[7] = a[7] + (b[7] * scale);
-	    out[8] = a[8] + (b[8] * scale);
-	    return out;
-	};
-	
-	/*
-	 * Returns whether or not the matrices have exactly the same elements in the same position (when compared with ===)
-	 *
-	 * @param {mat3} a The first matrix.
-	 * @param {mat3} b The second matrix.
-	 * @returns {Boolean} True if the matrices are equal, false otherwise.
-	 */
-	mat3.exactEquals = function (a, b) {
-	    return a[0] === b[0] && a[1] === b[1] && a[2] === b[2] && 
-	           a[3] === b[3] && a[4] === b[4] && a[5] === b[5] &&
-	           a[6] === b[6] && a[7] === b[7] && a[8] === b[8];
-	};
-	
-	/**
-	 * Returns whether or not the matrices have approximately the same elements in the same position.
-	 *
-	 * @param {mat3} a The first matrix.
-	 * @param {mat3} b The second matrix.
-	 * @returns {Boolean} True if the matrices are equal, false otherwise.
-	 */
-	mat3.equals = function (a, b) {
-	    var a0 = a[0], a1 = a[1], a2 = a[2], a3 = a[3], a4 = a[4], a5 = a[5], a6 = a[6], a7 = a[7], a8 = a[8];
-	    var b0 = b[0], b1 = b[1], b2 = b[2], b3 = b[3], b4 = b[4], b5 = b[5], b6 = a[6], b7 = b[7], b8 = b[8];
-	    return (Math.abs(a0 - b0) <= glMatrix.EPSILON*Math.max(1.0, Math.abs(a0), Math.abs(b0)) &&
-	            Math.abs(a1 - b1) <= glMatrix.EPSILON*Math.max(1.0, Math.abs(a1), Math.abs(b1)) &&
-	            Math.abs(a2 - b2) <= glMatrix.EPSILON*Math.max(1.0, Math.abs(a2), Math.abs(b2)) &&
-	            Math.abs(a3 - b3) <= glMatrix.EPSILON*Math.max(1.0, Math.abs(a3), Math.abs(b3)) &&
-	            Math.abs(a4 - b4) <= glMatrix.EPSILON*Math.max(1.0, Math.abs(a4), Math.abs(b4)) &&
-	            Math.abs(a5 - b5) <= glMatrix.EPSILON*Math.max(1.0, Math.abs(a5), Math.abs(b5)) &&
-	            Math.abs(a6 - b6) <= glMatrix.EPSILON*Math.max(1.0, Math.abs(a6), Math.abs(b6)) &&
-	            Math.abs(a7 - b7) <= glMatrix.EPSILON*Math.max(1.0, Math.abs(a7), Math.abs(b7)) &&
-	            Math.abs(a8 - b8) <= glMatrix.EPSILON*Math.max(1.0, Math.abs(a8), Math.abs(b8)));
-	};
-	
-	
-	module.exports = mat3;
-
-
-/***/ },
-/* 9 */
-/***/ function(module, exports, __webpack_require__) {
-
-	/* Copyright (c) 2015, Brandon Jones, Colin MacKenzie IV.
-	
-	Permission is hereby granted, free of charge, to any person obtaining a copy
-	of this software and associated documentation files (the "Software"), to deal
-	in the Software without restriction, including without limitation the rights
-	to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-	copies of the Software, and to permit persons to whom the Software is
-	furnished to do so, subject to the following conditions:
-	
-	The above copyright notice and this permission notice shall be included in
-	all copies or substantial portions of the Software.
-	
-	THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-	IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-	FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-	AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-	LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-	OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
-	THE SOFTWARE. */
-	
-	var glMatrix = __webpack_require__(5);
-	
-	/**
-	 * @class 4x4 Matrix
-	 * @name mat4
-	 */
-	var mat4 = {
-	  scalar: {},
-	  SIMD: {},
-	};
-	
-	/**
-	 * Creates a new identity mat4
-	 *
-	 * @returns {mat4} a new 4x4 matrix
-	 */
-	mat4.create = function() {
-	    var out = new glMatrix.ARRAY_TYPE(16);
-	    out[0] = 1;
-	    out[1] = 0;
-	    out[2] = 0;
-	    out[3] = 0;
-	    out[4] = 0;
-	    out[5] = 1;
-	    out[6] = 0;
-	    out[7] = 0;
-	    out[8] = 0;
-	    out[9] = 0;
-	    out[10] = 1;
-	    out[11] = 0;
-	    out[12] = 0;
-	    out[13] = 0;
-	    out[14] = 0;
-	    out[15] = 1;
-	    return out;
-	};
-	
-	/**
-	 * Creates a new mat4 initialized with values from an existing matrix
-	 *
-	 * @param {mat4} a matrix to clone
-	 * @returns {mat4} a new 4x4 matrix
-	 */
-	mat4.clone = function(a) {
-	    var out = new glMatrix.ARRAY_TYPE(16);
-	    out[0] = a[0];
-	    out[1] = a[1];
-	    out[2] = a[2];
-	    out[3] = a[3];
-	    out[4] = a[4];
-	    out[5] = a[5];
-	    out[6] = a[6];
-	    out[7] = a[7];
-	    out[8] = a[8];
-	    out[9] = a[9];
-	    out[10] = a[10];
-	    out[11] = a[11];
-	    out[12] = a[12];
-	    out[13] = a[13];
-	    out[14] = a[14];
-	    out[15] = a[15];
-	    return out;
-	};
-	
-	/**
-	 * Copy the values from one mat4 to another
-	 *
-	 * @param {mat4} out the receiving matrix
-	 * @param {mat4} a the source matrix
-	 * @returns {mat4} out
-	 */
-	mat4.copy = function(out, a) {
-	    out[0] = a[0];
-	    out[1] = a[1];
-	    out[2] = a[2];
-	    out[3] = a[3];
-	    out[4] = a[4];
-	    out[5] = a[5];
-	    out[6] = a[6];
-	    out[7] = a[7];
-	    out[8] = a[8];
-	    out[9] = a[9];
-	    out[10] = a[10];
-	    out[11] = a[11];
-	    out[12] = a[12];
-	    out[13] = a[13];
-	    out[14] = a[14];
-	    out[15] = a[15];
-	    return out;
-	};
-	
-	/**
-	 * Create a new mat4 with the given values
-	 *
-	 * @param {Number} m00 Component in column 0, row 0 position (index 0)
-	 * @param {Number} m01 Component in column 0, row 1 position (index 1)
-	 * @param {Number} m02 Component in column 0, row 2 position (index 2)
-	 * @param {Number} m03 Component in column 0, row 3 position (index 3)
-	 * @param {Number} m10 Component in column 1, row 0 position (index 4)
-	 * @param {Number} m11 Component in column 1, row 1 position (index 5)
-	 * @param {Number} m12 Component in column 1, row 2 position (index 6)
-	 * @param {Number} m13 Component in column 1, row 3 position (index 7)
-	 * @param {Number} m20 Component in column 2, row 0 position (index 8)
-	 * @param {Number} m21 Component in column 2, row 1 position (index 9)
-	 * @param {Number} m22 Component in column 2, row 2 position (index 10)
-	 * @param {Number} m23 Component in column 2, row 3 position (index 11)
-	 * @param {Number} m30 Component in column 3, row 0 position (index 12)
-	 * @param {Number} m31 Component in column 3, row 1 position (index 13)
-	 * @param {Number} m32 Component in column 3, row 2 position (index 14)
-	 * @param {Number} m33 Component in column 3, row 3 position (index 15)
-	 * @returns {mat4} A new mat4
-	 */
-	mat4.fromValues = function(m00, m01, m02, m03, m10, m11, m12, m13, m20, m21, m22, m23, m30, m31, m32, m33) {
-	    var out = new glMatrix.ARRAY_TYPE(16);
-	    out[0] = m00;
-	    out[1] = m01;
-	    out[2] = m02;
-	    out[3] = m03;
-	    out[4] = m10;
-	    out[5] = m11;
-	    out[6] = m12;
-	    out[7] = m13;
-	    out[8] = m20;
-	    out[9] = m21;
-	    out[10] = m22;
-	    out[11] = m23;
-	    out[12] = m30;
-	    out[13] = m31;
-	    out[14] = m32;
-	    out[15] = m33;
-	    return out;
-	};
-	
-	/**
-	 * Set the components of a mat4 to the given values
-	 *
-	 * @param {mat4} out the receiving matrix
-	 * @param {Number} m00 Component in column 0, row 0 position (index 0)
-	 * @param {Number} m01 Component in column 0, row 1 position (index 1)
-	 * @param {Number} m02 Component in column 0, row 2 position (index 2)
-	 * @param {Number} m03 Component in column 0, row 3 position (index 3)
-	 * @param {Number} m10 Component in column 1, row 0 position (index 4)
-	 * @param {Number} m11 Component in column 1, row 1 position (index 5)
-	 * @param {Number} m12 Component in column 1, row 2 position (index 6)
-	 * @param {Number} m13 Component in column 1, row 3 position (index 7)
-	 * @param {Number} m20 Component in column 2, row 0 position (index 8)
-	 * @param {Number} m21 Component in column 2, row 1 position (index 9)
-	 * @param {Number} m22 Component in column 2, row 2 position (index 10)
-	 * @param {Number} m23 Component in column 2, row 3 position (index 11)
-	 * @param {Number} m30 Component in column 3, row 0 position (index 12)
-	 * @param {Number} m31 Component in column 3, row 1 position (index 13)
-	 * @param {Number} m32 Component in column 3, row 2 position (index 14)
-	 * @param {Number} m33 Component in column 3, row 3 position (index 15)
-	 * @returns {mat4} out
-	 */
-	mat4.set = function(out, m00, m01, m02, m03, m10, m11, m12, m13, m20, m21, m22, m23, m30, m31, m32, m33) {
-	    out[0] = m00;
-	    out[1] = m01;
-	    out[2] = m02;
-	    out[3] = m03;
-	    out[4] = m10;
-	    out[5] = m11;
-	    out[6] = m12;
-	    out[7] = m13;
-	    out[8] = m20;
-	    out[9] = m21;
-	    out[10] = m22;
-	    out[11] = m23;
-	    out[12] = m30;
-	    out[13] = m31;
-	    out[14] = m32;
-	    out[15] = m33;
-	    return out;
-	};
-	
-	
-	/**
-	 * Set a mat4 to the identity matrix
-	 *
-	 * @param {mat4} out the receiving matrix
-	 * @returns {mat4} out
-	 */
-	mat4.identity = function(out) {
-	    out[0] = 1;
-	    out[1] = 0;
-	    out[2] = 0;
-	    out[3] = 0;
-	    out[4] = 0;
-	    out[5] = 1;
-	    out[6] = 0;
-	    out[7] = 0;
-	    out[8] = 0;
-	    out[9] = 0;
-	    out[10] = 1;
-	    out[11] = 0;
-	    out[12] = 0;
-	    out[13] = 0;
-	    out[14] = 0;
-	    out[15] = 1;
-	    return out;
-	};
-	
-	/**
-	 * Transpose the values of a mat4 not using SIMD
-	 *
-	 * @param {mat4} out the receiving matrix
-	 * @param {mat4} a the source matrix
-	 * @returns {mat4} out
-	 */
-	mat4.scalar.transpose = function(out, a) {
-	    // If we are transposing ourselves we can skip a few steps but have to cache some values
-	    if (out === a) {
-	        var a01 = a[1], a02 = a[2], a03 = a[3],
-	            a12 = a[6], a13 = a[7],
-	            a23 = a[11];
-	
-	        out[1] = a[4];
-	        out[2] = a[8];
-	        out[3] = a[12];
-	        out[4] = a01;
-	        out[6] = a[9];
-	        out[7] = a[13];
-	        out[8] = a02;
-	        out[9] = a12;
-	        out[11] = a[14];
-	        out[12] = a03;
-	        out[13] = a13;
-	        out[14] = a23;
-	    } else {
-	        out[0] = a[0];
-	        out[1] = a[4];
-	        out[2] = a[8];
-	        out[3] = a[12];
-	        out[4] = a[1];
-	        out[5] = a[5];
-	        out[6] = a[9];
-	        out[7] = a[13];
-	        out[8] = a[2];
-	        out[9] = a[6];
-	        out[10] = a[10];
-	        out[11] = a[14];
-	        out[12] = a[3];
-	        out[13] = a[7];
-	        out[14] = a[11];
-	        out[15] = a[15];
-	    }
-	
-	    return out;
-	};
-	
-	/**
-	 * Transpose the values of a mat4 using SIMD
-	 *
-	 * @param {mat4} out the receiving matrix
-	 * @param {mat4} a the source matrix
-	 * @returns {mat4} out
-	 */
-	mat4.SIMD.transpose = function(out, a) {
-	    var a0, a1, a2, a3,
-	        tmp01, tmp23,
-	        out0, out1, out2, out3;
-	
-	    a0 = SIMD.Float32x4.load(a, 0);
-	    a1 = SIMD.Float32x4.load(a, 4);
-	    a2 = SIMD.Float32x4.load(a, 8);
-	    a3 = SIMD.Float32x4.load(a, 12);
-	
-	    tmp01 = SIMD.Float32x4.shuffle(a0, a1, 0, 1, 4, 5);
-	    tmp23 = SIMD.Float32x4.shuffle(a2, a3, 0, 1, 4, 5);
-	    out0  = SIMD.Float32x4.shuffle(tmp01, tmp23, 0, 2, 4, 6);
-	    out1  = SIMD.Float32x4.shuffle(tmp01, tmp23, 1, 3, 5, 7);
-	    SIMD.Float32x4.store(out, 0,  out0);
-	    SIMD.Float32x4.store(out, 4,  out1);
-	
-	    tmp01 = SIMD.Float32x4.shuffle(a0, a1, 2, 3, 6, 7);
-	    tmp23 = SIMD.Float32x4.shuffle(a2, a3, 2, 3, 6, 7);
-	    out2  = SIMD.Float32x4.shuffle(tmp01, tmp23, 0, 2, 4, 6);
-	    out3  = SIMD.Float32x4.shuffle(tmp01, tmp23, 1, 3, 5, 7);
-	    SIMD.Float32x4.store(out, 8,  out2);
-	    SIMD.Float32x4.store(out, 12, out3);
-	
-	    return out;
-	};
-	
-	/**
-	 * Transpse a mat4 using SIMD if available and enabled
-	 *
-	 * @param {mat4} out the receiving matrix
-	 * @param {mat4} a the source matrix
-	 * @returns {mat4} out
-	 */
-	mat4.transpose = glMatrix.USE_SIMD ? mat4.SIMD.transpose : mat4.scalar.transpose;
-	
-	/**
-	 * Inverts a mat4 not using SIMD
-	 *
-	 * @param {mat4} out the receiving matrix
-	 * @param {mat4} a the source matrix
-	 * @returns {mat4} out
-	 */
-	mat4.scalar.invert = function(out, a) {
-	    var a00 = a[0], a01 = a[1], a02 = a[2], a03 = a[3],
-	        a10 = a[4], a11 = a[5], a12 = a[6], a13 = a[7],
-	        a20 = a[8], a21 = a[9], a22 = a[10], a23 = a[11],
-	        a30 = a[12], a31 = a[13], a32 = a[14], a33 = a[15],
-	
-	        b00 = a00 * a11 - a01 * a10,
-	        b01 = a00 * a12 - a02 * a10,
-	        b02 = a00 * a13 - a03 * a10,
-	        b03 = a01 * a12 - a02 * a11,
-	        b04 = a01 * a13 - a03 * a11,
-	        b05 = a02 * a13 - a03 * a12,
-	        b06 = a20 * a31 - a21 * a30,
-	        b07 = a20 * a32 - a22 * a30,
-	        b08 = a20 * a33 - a23 * a30,
-	        b09 = a21 * a32 - a22 * a31,
-	        b10 = a21 * a33 - a23 * a31,
-	        b11 = a22 * a33 - a23 * a32,
-	
-	        // Calculate the determinant
-	        det = b00 * b11 - b01 * b10 + b02 * b09 + b03 * b08 - b04 * b07 + b05 * b06;
-	
-	    if (!det) {
-	        return null;
-	    }
-	    det = 1.0 / det;
-	
-	    out[0] = (a11 * b11 - a12 * b10 + a13 * b09) * det;
-	    out[1] = (a02 * b10 - a01 * b11 - a03 * b09) * det;
-	    out[2] = (a31 * b05 - a32 * b04 + a33 * b03) * det;
-	    out[3] = (a22 * b04 - a21 * b05 - a23 * b03) * det;
-	    out[4] = (a12 * b08 - a10 * b11 - a13 * b07) * det;
-	    out[5] = (a00 * b11 - a02 * b08 + a03 * b07) * det;
-	    out[6] = (a32 * b02 - a30 * b05 - a33 * b01) * det;
-	    out[7] = (a20 * b05 - a22 * b02 + a23 * b01) * det;
-	    out[8] = (a10 * b10 - a11 * b08 + a13 * b06) * det;
-	    out[9] = (a01 * b08 - a00 * b10 - a03 * b06) * det;
-	    out[10] = (a30 * b04 - a31 * b02 + a33 * b00) * det;
-	    out[11] = (a21 * b02 - a20 * b04 - a23 * b00) * det;
-	    out[12] = (a11 * b07 - a10 * b09 - a12 * b06) * det;
-	    out[13] = (a00 * b09 - a01 * b07 + a02 * b06) * det;
-	    out[14] = (a31 * b01 - a30 * b03 - a32 * b00) * det;
-	    out[15] = (a20 * b03 - a21 * b01 + a22 * b00) * det;
-	
-	    return out;
-	};
-	
-	/**
-	 * Inverts a mat4 using SIMD
-	 *
-	 * @param {mat4} out the receiving matrix
-	 * @param {mat4} a the source matrix
-	 * @returns {mat4} out
-	 */
-	mat4.SIMD.invert = function(out, a) {
-	  var row0, row1, row2, row3,
-	      tmp1,
-	      minor0, minor1, minor2, minor3,
-	      det,
-	      a0 = SIMD.Float32x4.load(a, 0),
-	      a1 = SIMD.Float32x4.load(a, 4),
-	      a2 = SIMD.Float32x4.load(a, 8),
-	      a3 = SIMD.Float32x4.load(a, 12);
-	
-	  // Compute matrix adjugate
-	  tmp1 = SIMD.Float32x4.shuffle(a0, a1, 0, 1, 4, 5);
-	  row1 = SIMD.Float32x4.shuffle(a2, a3, 0, 1, 4, 5);
-	  row0 = SIMD.Float32x4.shuffle(tmp1, row1, 0, 2, 4, 6);
-	  row1 = SIMD.Float32x4.shuffle(row1, tmp1, 1, 3, 5, 7);
-	  tmp1 = SIMD.Float32x4.shuffle(a0, a1, 2, 3, 6, 7);
-	  row3 = SIMD.Float32x4.shuffle(a2, a3, 2, 3, 6, 7);
-	  row2 = SIMD.Float32x4.shuffle(tmp1, row3, 0, 2, 4, 6);
-	  row3 = SIMD.Float32x4.shuffle(row3, tmp1, 1, 3, 5, 7);
-	
-	  tmp1   = SIMD.Float32x4.mul(row2, row3);
-	  tmp1   = SIMD.Float32x4.swizzle(tmp1, 1, 0, 3, 2);
-	  minor0 = SIMD.Float32x4.mul(row1, tmp1);
-	  minor1 = SIMD.Float32x4.mul(row0, tmp1);
-	  tmp1   = SIMD.Float32x4.swizzle(tmp1, 2, 3, 0, 1);
-	  minor0 = SIMD.Float32x4.sub(SIMD.Float32x4.mul(row1, tmp1), minor0);
-	  minor1 = SIMD.Float32x4.sub(SIMD.Float32x4.mul(row0, tmp1), minor1);
-	  minor1 = SIMD.Float32x4.swizzle(minor1, 2, 3, 0, 1);
-	
-	  tmp1   = SIMD.Float32x4.mul(row1, row2);
-	  tmp1   = SIMD.Float32x4.swizzle(tmp1, 1, 0, 3, 2);
-	  minor0 = SIMD.Float32x4.add(SIMD.Float32x4.mul(row3, tmp1), minor0);
-	  minor3 = SIMD.Float32x4.mul(row0, tmp1);
-	  tmp1   = SIMD.Float32x4.swizzle(tmp1, 2, 3, 0, 1);
-	  minor0 = SIMD.Float32x4.sub(minor0, SIMD.Float32x4.mul(row3, tmp1));
-	  minor3 = SIMD.Float32x4.sub(SIMD.Float32x4.mul(row0, tmp1), minor3);
-	  minor3 = SIMD.Float32x4.swizzle(minor3, 2, 3, 0, 1);
-	
-	  tmp1   = SIMD.Float32x4.mul(SIMD.Float32x4.swizzle(row1, 2, 3, 0, 1), row3);
-	  tmp1   = SIMD.Float32x4.swizzle(tmp1, 1, 0, 3, 2);
-	  row2   = SIMD.Float32x4.swizzle(row2, 2, 3, 0, 1);
-	  minor0 = SIMD.Float32x4.add(SIMD.Float32x4.mul(row2, tmp1), minor0);
-	  minor2 = SIMD.Float32x4.mul(row0, tmp1);
-	  tmp1   = SIMD.Float32x4.swizzle(tmp1, 2, 3, 0, 1);
-	  minor0 = SIMD.Float32x4.sub(minor0, SIMD.Float32x4.mul(row2, tmp1));
-	  minor2 = SIMD.Float32x4.sub(SIMD.Float32x4.mul(row0, tmp1), minor2);
-	  minor2 = SIMD.Float32x4.swizzle(minor2, 2, 3, 0, 1);
-	
-	  tmp1   = SIMD.Float32x4.mul(row0, row1);
-	  tmp1   = SIMD.Float32x4.swizzle(tmp1, 1, 0, 3, 2);
-	  minor2 = SIMD.Float32x4.add(SIMD.Float32x4.mul(row3, tmp1), minor2);
-	  minor3 = SIMD.Float32x4.sub(SIMD.Float32x4.mul(row2, tmp1), minor3);
-	  tmp1   = SIMD.Float32x4.swizzle(tmp1, 2, 3, 0, 1);
-	  minor2 = SIMD.Float32x4.sub(SIMD.Float32x4.mul(row3, tmp1), minor2);
-	  minor3 = SIMD.Float32x4.sub(minor3, SIMD.Float32x4.mul(row2, tmp1));
-	
-	  tmp1   = SIMD.Float32x4.mul(row0, row3);
-	  tmp1   = SIMD.Float32x4.swizzle(tmp1, 1, 0, 3, 2);
-	  minor1 = SIMD.Float32x4.sub(minor1, SIMD.Float32x4.mul(row2, tmp1));
-	  minor2 = SIMD.Float32x4.add(SIMD.Float32x4.mul(row1, tmp1), minor2);
-	  tmp1   = SIMD.Float32x4.swizzle(tmp1, 2, 3, 0, 1);
-	  minor1 = SIMD.Float32x4.add(SIMD.Float32x4.mul(row2, tmp1), minor1);
-	  minor2 = SIMD.Float32x4.sub(minor2, SIMD.Float32x4.mul(row1, tmp1));
-	
-	  tmp1   = SIMD.Float32x4.mul(row0, row2);
-	  tmp1   = SIMD.Float32x4.swizzle(tmp1, 1, 0, 3, 2);
-	  minor1 = SIMD.Float32x4.add(SIMD.Float32x4.mul(row3, tmp1), minor1);
-	  minor3 = SIMD.Float32x4.sub(minor3, SIMD.Float32x4.mul(row1, tmp1));
-	  tmp1   = SIMD.Float32x4.swizzle(tmp1, 2, 3, 0, 1);
-	  minor1 = SIMD.Float32x4.sub(minor1, SIMD.Float32x4.mul(row3, tmp1));
-	  minor3 = SIMD.Float32x4.add(SIMD.Float32x4.mul(row1, tmp1), minor3);
-	
-	  // Compute matrix determinant
-	  det   = SIMD.Float32x4.mul(row0, minor0);
-	  det   = SIMD.Float32x4.add(SIMD.Float32x4.swizzle(det, 2, 3, 0, 1), det);
-	  det   = SIMD.Float32x4.add(SIMD.Float32x4.swizzle(det, 1, 0, 3, 2), det);
-	  tmp1  = SIMD.Float32x4.reciprocalApproximation(det);
-	  det   = SIMD.Float32x4.sub(
-	               SIMD.Float32x4.add(tmp1, tmp1),
-	               SIMD.Float32x4.mul(det, SIMD.Float32x4.mul(tmp1, tmp1)));
-	  det   = SIMD.Float32x4.swizzle(det, 0, 0, 0, 0);
-	  if (!det) {
-	      return null;
-	  }
-	
-	  // Compute matrix inverse
-	  SIMD.Float32x4.store(out, 0,  SIMD.Float32x4.mul(det, minor0));
-	  SIMD.Float32x4.store(out, 4,  SIMD.Float32x4.mul(det, minor1));
-	  SIMD.Float32x4.store(out, 8,  SIMD.Float32x4.mul(det, minor2));
-	  SIMD.Float32x4.store(out, 12, SIMD.Float32x4.mul(det, minor3));
-	  return out;
-	}
-	
-	/**
-	 * Inverts a mat4 using SIMD if available and enabled
-	 *
-	 * @param {mat4} out the receiving matrix
-	 * @param {mat4} a the source matrix
-	 * @returns {mat4} out
-	 */
-	mat4.invert = glMatrix.USE_SIMD ? mat4.SIMD.invert : mat4.scalar.invert;
-	
-	/**
-	 * Calculates the adjugate of a mat4 not using SIMD
-	 *
-	 * @param {mat4} out the receiving matrix
-	 * @param {mat4} a the source matrix
-	 * @returns {mat4} out
-	 */
-	mat4.scalar.adjoint = function(out, a) {
-	    var a00 = a[0], a01 = a[1], a02 = a[2], a03 = a[3],
-	        a10 = a[4], a11 = a[5], a12 = a[6], a13 = a[7],
-	        a20 = a[8], a21 = a[9], a22 = a[10], a23 = a[11],
-	        a30 = a[12], a31 = a[13], a32 = a[14], a33 = a[15];
-	
-	    out[0]  =  (a11 * (a22 * a33 - a23 * a32) - a21 * (a12 * a33 - a13 * a32) + a31 * (a12 * a23 - a13 * a22));
-	    out[1]  = -(a01 * (a22 * a33 - a23 * a32) - a21 * (a02 * a33 - a03 * a32) + a31 * (a02 * a23 - a03 * a22));
-	    out[2]  =  (a01 * (a12 * a33 - a13 * a32) - a11 * (a02 * a33 - a03 * a32) + a31 * (a02 * a13 - a03 * a12));
-	    out[3]  = -(a01 * (a12 * a23 - a13 * a22) - a11 * (a02 * a23 - a03 * a22) + a21 * (a02 * a13 - a03 * a12));
-	    out[4]  = -(a10 * (a22 * a33 - a23 * a32) - a20 * (a12 * a33 - a13 * a32) + a30 * (a12 * a23 - a13 * a22));
-	    out[5]  =  (a00 * (a22 * a33 - a23 * a32) - a20 * (a02 * a33 - a03 * a32) + a30 * (a02 * a23 - a03 * a22));
-	    out[6]  = -(a00 * (a12 * a33 - a13 * a32) - a10 * (a02 * a33 - a03 * a32) + a30 * (a02 * a13 - a03 * a12));
-	    out[7]  =  (a00 * (a12 * a23 - a13 * a22) - a10 * (a02 * a23 - a03 * a22) + a20 * (a02 * a13 - a03 * a12));
-	    out[8]  =  (a10 * (a21 * a33 - a23 * a31) - a20 * (a11 * a33 - a13 * a31) + a30 * (a11 * a23 - a13 * a21));
-	    out[9]  = -(a00 * (a21 * a33 - a23 * a31) - a20 * (a01 * a33 - a03 * a31) + a30 * (a01 * a23 - a03 * a21));
-	    out[10] =  (a00 * (a11 * a33 - a13 * a31) - a10 * (a01 * a33 - a03 * a31) + a30 * (a01 * a13 - a03 * a11));
-	    out[11] = -(a00 * (a11 * a23 - a13 * a21) - a10 * (a01 * a23 - a03 * a21) + a20 * (a01 * a13 - a03 * a11));
-	    out[12] = -(a10 * (a21 * a32 - a22 * a31) - a20 * (a11 * a32 - a12 * a31) + a30 * (a11 * a22 - a12 * a21));
-	    out[13] =  (a00 * (a21 * a32 - a22 * a31) - a20 * (a01 * a32 - a02 * a31) + a30 * (a01 * a22 - a02 * a21));
-	    out[14] = -(a00 * (a11 * a32 - a12 * a31) - a10 * (a01 * a32 - a02 * a31) + a30 * (a01 * a12 - a02 * a11));
-	    out[15] =  (a00 * (a11 * a22 - a12 * a21) - a10 * (a01 * a22 - a02 * a21) + a20 * (a01 * a12 - a02 * a11));
-	    return out;
-	};
-	
-	/**
-	 * Calculates the adjugate of a mat4 using SIMD
-	 *
-	 * @param {mat4} out the receiving matrix
-	 * @param {mat4} a the source matrix
-	 * @returns {mat4} out
-	 */
-	mat4.SIMD.adjoint = function(out, a) {
-	  var a0, a1, a2, a3;
-	  var row0, row1, row2, row3;
-	  var tmp1;
-	  var minor0, minor1, minor2, minor3;
-	
-	  var a0 = SIMD.Float32x4.load(a, 0);
-	  var a1 = SIMD.Float32x4.load(a, 4);
-	  var a2 = SIMD.Float32x4.load(a, 8);
-	  var a3 = SIMD.Float32x4.load(a, 12);
-	
-	  // Transpose the source matrix.  Sort of.  Not a true transpose operation
-	  tmp1 = SIMD.Float32x4.shuffle(a0, a1, 0, 1, 4, 5);
-	  row1 = SIMD.Float32x4.shuffle(a2, a3, 0, 1, 4, 5);
-	  row0 = SIMD.Float32x4.shuffle(tmp1, row1, 0, 2, 4, 6);
-	  row1 = SIMD.Float32x4.shuffle(row1, tmp1, 1, 3, 5, 7);
-	
-	  tmp1 = SIMD.Float32x4.shuffle(a0, a1, 2, 3, 6, 7);
-	  row3 = SIMD.Float32x4.shuffle(a2, a3, 2, 3, 6, 7);
-	  row2 = SIMD.Float32x4.shuffle(tmp1, row3, 0, 2, 4, 6);
-	  row3 = SIMD.Float32x4.shuffle(row3, tmp1, 1, 3, 5, 7);
-	
-	  tmp1   = SIMD.Float32x4.mul(row2, row3);
-	  tmp1   = SIMD.Float32x4.swizzle(tmp1, 1, 0, 3, 2);
-	  minor0 = SIMD.Float32x4.mul(row1, tmp1);
-	  minor1 = SIMD.Float32x4.mul(row0, tmp1);
-	  tmp1   = SIMD.Float32x4.swizzle(tmp1, 2, 3, 0, 1);
-	  minor0 = SIMD.Float32x4.sub(SIMD.Float32x4.mul(row1, tmp1), minor0);
-	  minor1 = SIMD.Float32x4.sub(SIMD.Float32x4.mul(row0, tmp1), minor1);
-	  minor1 = SIMD.Float32x4.swizzle(minor1, 2, 3, 0, 1);
-	
-	  tmp1   = SIMD.Float32x4.mul(row1, row2);
-	  tmp1   = SIMD.Float32x4.swizzle(tmp1, 1, 0, 3, 2);
-	  minor0 = SIMD.Float32x4.add(SIMD.Float32x4.mul(row3, tmp1), minor0);
-	  minor3 = SIMD.Float32x4.mul(row0, tmp1);
-	  tmp1   = SIMD.Float32x4.swizzle(tmp1, 2, 3, 0, 1);
-	  minor0 = SIMD.Float32x4.sub(minor0, SIMD.Float32x4.mul(row3, tmp1));
-	  minor3 = SIMD.Float32x4.sub(SIMD.Float32x4.mul(row0, tmp1), minor3);
-	  minor3 = SIMD.Float32x4.swizzle(minor3, 2, 3, 0, 1);
-	
-	  tmp1   = SIMD.Float32x4.mul(SIMD.Float32x4.swizzle(row1, 2, 3, 0, 1), row3);
-	  tmp1   = SIMD.Float32x4.swizzle(tmp1, 1, 0, 3, 2);
-	  row2   = SIMD.Float32x4.swizzle(row2, 2, 3, 0, 1);
-	  minor0 = SIMD.Float32x4.add(SIMD.Float32x4.mul(row2, tmp1), minor0);
-	  minor2 = SIMD.Float32x4.mul(row0, tmp1);
-	  tmp1   = SIMD.Float32x4.swizzle(tmp1, 2, 3, 0, 1);
-	  minor0 = SIMD.Float32x4.sub(minor0, SIMD.Float32x4.mul(row2, tmp1));
-	  minor2 = SIMD.Float32x4.sub(SIMD.Float32x4.mul(row0, tmp1), minor2);
-	  minor2 = SIMD.Float32x4.swizzle(minor2, 2, 3, 0, 1);
-	
-	  tmp1   = SIMD.Float32x4.mul(row0, row1);
-	  tmp1   = SIMD.Float32x4.swizzle(tmp1, 1, 0, 3, 2);
-	  minor2 = SIMD.Float32x4.add(SIMD.Float32x4.mul(row3, tmp1), minor2);
-	  minor3 = SIMD.Float32x4.sub(SIMD.Float32x4.mul(row2, tmp1), minor3);
-	  tmp1   = SIMD.Float32x4.swizzle(tmp1, 2, 3, 0, 1);
-	  minor2 = SIMD.Float32x4.sub(SIMD.Float32x4.mul(row3, tmp1), minor2);
-	  minor3 = SIMD.Float32x4.sub(minor3, SIMD.Float32x4.mul(row2, tmp1));
-	
-	  tmp1   = SIMD.Float32x4.mul(row0, row3);
-	  tmp1   = SIMD.Float32x4.swizzle(tmp1, 1, 0, 3, 2);
-	  minor1 = SIMD.Float32x4.sub(minor1, SIMD.Float32x4.mul(row2, tmp1));
-	  minor2 = SIMD.Float32x4.add(SIMD.Float32x4.mul(row1, tmp1), minor2);
-	  tmp1   = SIMD.Float32x4.swizzle(tmp1, 2, 3, 0, 1);
-	  minor1 = SIMD.Float32x4.add(SIMD.Float32x4.mul(row2, tmp1), minor1);
-	  minor2 = SIMD.Float32x4.sub(minor2, SIMD.Float32x4.mul(row1, tmp1));
-	
-	  tmp1   = SIMD.Float32x4.mul(row0, row2);
-	  tmp1   = SIMD.Float32x4.swizzle(tmp1, 1, 0, 3, 2);
-	  minor1 = SIMD.Float32x4.add(SIMD.Float32x4.mul(row3, tmp1), minor1);
-	  minor3 = SIMD.Float32x4.sub(minor3, SIMD.Float32x4.mul(row1, tmp1));
-	  tmp1   = SIMD.Float32x4.swizzle(tmp1, 2, 3, 0, 1);
-	  minor1 = SIMD.Float32x4.sub(minor1, SIMD.Float32x4.mul(row3, tmp1));
-	  minor3 = SIMD.Float32x4.add(SIMD.Float32x4.mul(row1, tmp1), minor3);
-	
-	  SIMD.Float32x4.store(out, 0,  minor0);
-	  SIMD.Float32x4.store(out, 4,  minor1);
-	  SIMD.Float32x4.store(out, 8,  minor2);
-	  SIMD.Float32x4.store(out, 12, minor3);
-	  return out;
-	};
-	
-	/**
-	 * Calculates the adjugate of a mat4 using SIMD if available and enabled
-	 *
-	 * @param {mat4} out the receiving matrix
-	 * @param {mat4} a the source matrix
-	 * @returns {mat4} out
-	 */
-	 mat4.adjoint = glMatrix.USE_SIMD ? mat4.SIMD.adjoint : mat4.scalar.adjoint;
-	
-	/**
-	 * Calculates the determinant of a mat4
-	 *
-	 * @param {mat4} a the source matrix
-	 * @returns {Number} determinant of a
-	 */
-	mat4.determinant = function (a) {
-	    var a00 = a[0], a01 = a[1], a02 = a[2], a03 = a[3],
-	        a10 = a[4], a11 = a[5], a12 = a[6], a13 = a[7],
-	        a20 = a[8], a21 = a[9], a22 = a[10], a23 = a[11],
-	        a30 = a[12], a31 = a[13], a32 = a[14], a33 = a[15],
-	
-	        b00 = a00 * a11 - a01 * a10,
-	        b01 = a00 * a12 - a02 * a10,
-	        b02 = a00 * a13 - a03 * a10,
-	        b03 = a01 * a12 - a02 * a11,
-	        b04 = a01 * a13 - a03 * a11,
-	        b05 = a02 * a13 - a03 * a12,
-	        b06 = a20 * a31 - a21 * a30,
-	        b07 = a20 * a32 - a22 * a30,
-	        b08 = a20 * a33 - a23 * a30,
-	        b09 = a21 * a32 - a22 * a31,
-	        b10 = a21 * a33 - a23 * a31,
-	        b11 = a22 * a33 - a23 * a32;
-	
-	    // Calculate the determinant
-	    return b00 * b11 - b01 * b10 + b02 * b09 + b03 * b08 - b04 * b07 + b05 * b06;
-	};
-	
-	/**
-	 * Multiplies two mat4's explicitly using SIMD
-	 *
-	 * @param {mat4} out the receiving matrix
-	 * @param {mat4} a the first operand, must be a Float32Array
-	 * @param {mat4} b the second operand, must be a Float32Array
-	 * @returns {mat4} out
-	 */
-	mat4.SIMD.multiply = function (out, a, b) {
-	    var a0 = SIMD.Float32x4.load(a, 0);
-	    var a1 = SIMD.Float32x4.load(a, 4);
-	    var a2 = SIMD.Float32x4.load(a, 8);
-	    var a3 = SIMD.Float32x4.load(a, 12);
-	
-	    var b0 = SIMD.Float32x4.load(b, 0);
-	    var out0 = SIMD.Float32x4.add(
-	                   SIMD.Float32x4.mul(SIMD.Float32x4.swizzle(b0, 0, 0, 0, 0), a0),
-	                   SIMD.Float32x4.add(
-	                       SIMD.Float32x4.mul(SIMD.Float32x4.swizzle(b0, 1, 1, 1, 1), a1),
-	                       SIMD.Float32x4.add(
-	                           SIMD.Float32x4.mul(SIMD.Float32x4.swizzle(b0, 2, 2, 2, 2), a2),
-	                           SIMD.Float32x4.mul(SIMD.Float32x4.swizzle(b0, 3, 3, 3, 3), a3))));
-	    SIMD.Float32x4.store(out, 0, out0);
-	
-	    var b1 = SIMD.Float32x4.load(b, 4);
-	    var out1 = SIMD.Float32x4.add(
-	                   SIMD.Float32x4.mul(SIMD.Float32x4.swizzle(b1, 0, 0, 0, 0), a0),
-	                   SIMD.Float32x4.add(
-	                       SIMD.Float32x4.mul(SIMD.Float32x4.swizzle(b1, 1, 1, 1, 1), a1),
-	                       SIMD.Float32x4.add(
-	                           SIMD.Float32x4.mul(SIMD.Float32x4.swizzle(b1, 2, 2, 2, 2), a2),
-	                           SIMD.Float32x4.mul(SIMD.Float32x4.swizzle(b1, 3, 3, 3, 3), a3))));
-	    SIMD.Float32x4.store(out, 4, out1);
-	
-	    var b2 = SIMD.Float32x4.load(b, 8);
-	    var out2 = SIMD.Float32x4.add(
-	                   SIMD.Float32x4.mul(SIMD.Float32x4.swizzle(b2, 0, 0, 0, 0), a0),
-	                   SIMD.Float32x4.add(
-	                       SIMD.Float32x4.mul(SIMD.Float32x4.swizzle(b2, 1, 1, 1, 1), a1),
-	                       SIMD.Float32x4.add(
-	                               SIMD.Float32x4.mul(SIMD.Float32x4.swizzle(b2, 2, 2, 2, 2), a2),
-	                               SIMD.Float32x4.mul(SIMD.Float32x4.swizzle(b2, 3, 3, 3, 3), a3))));
-	    SIMD.Float32x4.store(out, 8, out2);
-	
-	    var b3 = SIMD.Float32x4.load(b, 12);
-	    var out3 = SIMD.Float32x4.add(
-	                   SIMD.Float32x4.mul(SIMD.Float32x4.swizzle(b3, 0, 0, 0, 0), a0),
-	                   SIMD.Float32x4.add(
-	                        SIMD.Float32x4.mul(SIMD.Float32x4.swizzle(b3, 1, 1, 1, 1), a1),
-	                        SIMD.Float32x4.add(
-	                            SIMD.Float32x4.mul(SIMD.Float32x4.swizzle(b3, 2, 2, 2, 2), a2),
-	                            SIMD.Float32x4.mul(SIMD.Float32x4.swizzle(b3, 3, 3, 3, 3), a3))));
-	    SIMD.Float32x4.store(out, 12, out3);
-	
-	    return out;
-	};
-	
-	/**
-	 * Multiplies two mat4's explicitly not using SIMD
-	 *
-	 * @param {mat4} out the receiving matrix
-	 * @param {mat4} a the first operand
-	 * @param {mat4} b the second operand
-	 * @returns {mat4} out
-	 */
-	mat4.scalar.multiply = function (out, a, b) {
-	    var a00 = a[0], a01 = a[1], a02 = a[2], a03 = a[3],
-	        a10 = a[4], a11 = a[5], a12 = a[6], a13 = a[7],
-	        a20 = a[8], a21 = a[9], a22 = a[10], a23 = a[11],
-	        a30 = a[12], a31 = a[13], a32 = a[14], a33 = a[15];
-	
-	    // Cache only the current line of the second matrix
-	    var b0  = b[0], b1 = b[1], b2 = b[2], b3 = b[3];
-	    out[0] = b0*a00 + b1*a10 + b2*a20 + b3*a30;
-	    out[1] = b0*a01 + b1*a11 + b2*a21 + b3*a31;
-	    out[2] = b0*a02 + b1*a12 + b2*a22 + b3*a32;
-	    out[3] = b0*a03 + b1*a13 + b2*a23 + b3*a33;
-	
-	    b0 = b[4]; b1 = b[5]; b2 = b[6]; b3 = b[7];
-	    out[4] = b0*a00 + b1*a10 + b2*a20 + b3*a30;
-	    out[5] = b0*a01 + b1*a11 + b2*a21 + b3*a31;
-	    out[6] = b0*a02 + b1*a12 + b2*a22 + b3*a32;
-	    out[7] = b0*a03 + b1*a13 + b2*a23 + b3*a33;
-	
-	    b0 = b[8]; b1 = b[9]; b2 = b[10]; b3 = b[11];
-	    out[8] = b0*a00 + b1*a10 + b2*a20 + b3*a30;
-	    out[9] = b0*a01 + b1*a11 + b2*a21 + b3*a31;
-	    out[10] = b0*a02 + b1*a12 + b2*a22 + b3*a32;
-	    out[11] = b0*a03 + b1*a13 + b2*a23 + b3*a33;
-	
-	    b0 = b[12]; b1 = b[13]; b2 = b[14]; b3 = b[15];
-	    out[12] = b0*a00 + b1*a10 + b2*a20 + b3*a30;
-	    out[13] = b0*a01 + b1*a11 + b2*a21 + b3*a31;
-	    out[14] = b0*a02 + b1*a12 + b2*a22 + b3*a32;
-	    out[15] = b0*a03 + b1*a13 + b2*a23 + b3*a33;
-	    return out;
-	};
-	
-	/**
-	 * Multiplies two mat4's using SIMD if available and enabled
-	 *
-	 * @param {mat4} out the receiving matrix
-	 * @param {mat4} a the first operand
-	 * @param {mat4} b the second operand
-	 * @returns {mat4} out
-	 */
-	mat4.multiply = glMatrix.USE_SIMD ? mat4.SIMD.multiply : mat4.scalar.multiply;
-	
-	/**
-	 * Alias for {@link mat4.multiply}
-	 * @function
-	 */
-	mat4.mul = mat4.multiply;
-	
-	/**
-	 * Translate a mat4 by the given vector not using SIMD
-	 *
-	 * @param {mat4} out the receiving matrix
-	 * @param {mat4} a the matrix to translate
-	 * @param {vec3} v vector to translate by
-	 * @returns {mat4} out
-	 */
-	mat4.scalar.translate = function (out, a, v) {
-	    var x = v[0], y = v[1], z = v[2],
-	        a00, a01, a02, a03,
-	        a10, a11, a12, a13,
-	        a20, a21, a22, a23;
-	
-	    if (a === out) {
-	        out[12] = a[0] * x + a[4] * y + a[8] * z + a[12];
-	        out[13] = a[1] * x + a[5] * y + a[9] * z + a[13];
-	        out[14] = a[2] * x + a[6] * y + a[10] * z + a[14];
-	        out[15] = a[3] * x + a[7] * y + a[11] * z + a[15];
-	    } else {
-	        a00 = a[0]; a01 = a[1]; a02 = a[2]; a03 = a[3];
-	        a10 = a[4]; a11 = a[5]; a12 = a[6]; a13 = a[7];
-	        a20 = a[8]; a21 = a[9]; a22 = a[10]; a23 = a[11];
-	
-	        out[0] = a00; out[1] = a01; out[2] = a02; out[3] = a03;
-	        out[4] = a10; out[5] = a11; out[6] = a12; out[7] = a13;
-	        out[8] = a20; out[9] = a21; out[10] = a22; out[11] = a23;
-	
-	        out[12] = a00 * x + a10 * y + a20 * z + a[12];
-	        out[13] = a01 * x + a11 * y + a21 * z + a[13];
-	        out[14] = a02 * x + a12 * y + a22 * z + a[14];
-	        out[15] = a03 * x + a13 * y + a23 * z + a[15];
-	    }
-	
-	    return out;
-	};
-	
-	/**
-	 * Translates a mat4 by the given vector using SIMD
-	 *
-	 * @param {mat4} out the receiving matrix
-	 * @param {mat4} a the matrix to translate
-	 * @param {vec3} v vector to translate by
-	 * @returns {mat4} out
-	 */
-	mat4.SIMD.translate = function (out, a, v) {
-	    var a0 = SIMD.Float32x4.load(a, 0),
-	        a1 = SIMD.Float32x4.load(a, 4),
-	        a2 = SIMD.Float32x4.load(a, 8),
-	        a3 = SIMD.Float32x4.load(a, 12),
-	        vec = SIMD.Float32x4(v[0], v[1], v[2] , 0);
-	
-	    if (a !== out) {
-	        out[0] = a[0]; out[1] = a[1]; out[2] = a[2]; out[3] = a[3];
-	        out[4] = a[4]; out[5] = a[5]; out[6] = a[6]; out[7] = a[7];
-	        out[8] = a[8]; out[9] = a[9]; out[10] = a[10]; out[11] = a[11];
-	    }
-	
-	    a0 = SIMD.Float32x4.mul(a0, SIMD.Float32x4.swizzle(vec, 0, 0, 0, 0));
-	    a1 = SIMD.Float32x4.mul(a1, SIMD.Float32x4.swizzle(vec, 1, 1, 1, 1));
-	    a2 = SIMD.Float32x4.mul(a2, SIMD.Float32x4.swizzle(vec, 2, 2, 2, 2));
-	
-	    var t0 = SIMD.Float32x4.add(a0, SIMD.Float32x4.add(a1, SIMD.Float32x4.add(a2, a3)));
-	    SIMD.Float32x4.store(out, 12, t0);
-	
-	    return out;
-	};
-	
-	/**
-	 * Translates a mat4 by the given vector using SIMD if available and enabled
-	 *
-	 * @param {mat4} out the receiving matrix
-	 * @param {mat4} a the matrix to translate
-	 * @param {vec3} v vector to translate by
-	 * @returns {mat4} out
-	 */
-	mat4.translate = glMatrix.USE_SIMD ? mat4.SIMD.translate : mat4.scalar.translate;
-	
-	/**
-	 * Scales the mat4 by the dimensions in the given vec3 not using vectorization
-	 *
-	 * @param {mat4} out the receiving matrix
-	 * @param {mat4} a the matrix to scale
-	 * @param {vec3} v the vec3 to scale the matrix by
-	 * @returns {mat4} out
-	 **/
-	mat4.scalar.scale = function(out, a, v) {
-	    var x = v[0], y = v[1], z = v[2];
-	
-	    out[0] = a[0] * x;
-	    out[1] = a[1] * x;
-	    out[2] = a[2] * x;
-	    out[3] = a[3] * x;
-	    out[4] = a[4] * y;
-	    out[5] = a[5] * y;
-	    out[6] = a[6] * y;
-	    out[7] = a[7] * y;
-	    out[8] = a[8] * z;
-	    out[9] = a[9] * z;
-	    out[10] = a[10] * z;
-	    out[11] = a[11] * z;
-	    out[12] = a[12];
-	    out[13] = a[13];
-	    out[14] = a[14];
-	    out[15] = a[15];
-	    return out;
-	};
-	
-	/**
-	 * Scales the mat4 by the dimensions in the given vec3 using vectorization
-	 *
-	 * @param {mat4} out the receiving matrix
-	 * @param {mat4} a the matrix to scale
-	 * @param {vec3} v the vec3 to scale the matrix by
-	 * @returns {mat4} out
-	 **/
-	mat4.SIMD.scale = function(out, a, v) {
-	    var a0, a1, a2;
-	    var vec = SIMD.Float32x4(v[0], v[1], v[2], 0);
-	
-	    a0 = SIMD.Float32x4.load(a, 0);
-	    SIMD.Float32x4.store(
-	        out, 0, SIMD.Float32x4.mul(a0, SIMD.Float32x4.swizzle(vec, 0, 0, 0, 0)));
-	
-	    a1 = SIMD.Float32x4.load(a, 4);
-	    SIMD.Float32x4.store(
-	        out, 4, SIMD.Float32x4.mul(a1, SIMD.Float32x4.swizzle(vec, 1, 1, 1, 1)));
-	
-	    a2 = SIMD.Float32x4.load(a, 8);
-	    SIMD.Float32x4.store(
-	        out, 8, SIMD.Float32x4.mul(a2, SIMD.Float32x4.swizzle(vec, 2, 2, 2, 2)));
-	
-	    out[12] = a[12];
-	    out[13] = a[13];
-	    out[14] = a[14];
-	    out[15] = a[15];
-	    return out;
-	};
-	
-	/**
-	 * Scales the mat4 by the dimensions in the given vec3 using SIMD if available and enabled
-	 *
-	 * @param {mat4} out the receiving matrix
-	 * @param {mat4} a the matrix to scale
-	 * @param {vec3} v the vec3 to scale the matrix by
-	 * @returns {mat4} out
-	 */
-	mat4.scale = glMatrix.USE_SIMD ? mat4.SIMD.scale : mat4.scalar.scale;
-	
-	/**
-	 * Rotates a mat4 by the given angle around the given axis
-	 *
-	 * @param {mat4} out the receiving matrix
-	 * @param {mat4} a the matrix to rotate
-	 * @param {Number} rad the angle to rotate the matrix by
-	 * @param {vec3} axis the axis to rotate around
-	 * @returns {mat4} out
-	 */
-	mat4.rotate = function (out, a, rad, axis) {
-	    var x = axis[0], y = axis[1], z = axis[2],
-	        len = Math.sqrt(x * x + y * y + z * z),
-	        s, c, t,
-	        a00, a01, a02, a03,
-	        a10, a11, a12, a13,
-	        a20, a21, a22, a23,
-	        b00, b01, b02,
-	        b10, b11, b12,
-	        b20, b21, b22;
-	
-	    if (Math.abs(len) < glMatrix.EPSILON) { return null; }
-	
-	    len = 1 / len;
-	    x *= len;
-	    y *= len;
-	    z *= len;
-	
-	    s = Math.sin(rad);
-	    c = Math.cos(rad);
-	    t = 1 - c;
-	
-	    a00 = a[0]; a01 = a[1]; a02 = a[2]; a03 = a[3];
-	    a10 = a[4]; a11 = a[5]; a12 = a[6]; a13 = a[7];
-	    a20 = a[8]; a21 = a[9]; a22 = a[10]; a23 = a[11];
-	
-	    // Construct the elements of the rotation matrix
-	    b00 = x * x * t + c; b01 = y * x * t + z * s; b02 = z * x * t - y * s;
-	    b10 = x * y * t - z * s; b11 = y * y * t + c; b12 = z * y * t + x * s;
-	    b20 = x * z * t + y * s; b21 = y * z * t - x * s; b22 = z * z * t + c;
-	
-	    // Perform rotation-specific matrix multiplication
-	    out[0] = a00 * b00 + a10 * b01 + a20 * b02;
-	    out[1] = a01 * b00 + a11 * b01 + a21 * b02;
-	    out[2] = a02 * b00 + a12 * b01 + a22 * b02;
-	    out[3] = a03 * b00 + a13 * b01 + a23 * b02;
-	    out[4] = a00 * b10 + a10 * b11 + a20 * b12;
-	    out[5] = a01 * b10 + a11 * b11 + a21 * b12;
-	    out[6] = a02 * b10 + a12 * b11 + a22 * b12;
-	    out[7] = a03 * b10 + a13 * b11 + a23 * b12;
-	    out[8] = a00 * b20 + a10 * b21 + a20 * b22;
-	    out[9] = a01 * b20 + a11 * b21 + a21 * b22;
-	    out[10] = a02 * b20 + a12 * b21 + a22 * b22;
-	    out[11] = a03 * b20 + a13 * b21 + a23 * b22;
-	
-	    if (a !== out) { // If the source and destination differ, copy the unchanged last row
-	        out[12] = a[12];
-	        out[13] = a[13];
-	        out[14] = a[14];
-	        out[15] = a[15];
-	    }
-	    return out;
-	};
-	
-	/**
-	 * Rotates a matrix by the given angle around the X axis not using SIMD
-	 *
-	 * @param {mat4} out the receiving matrix
-	 * @param {mat4} a the matrix to rotate
-	 * @param {Number} rad the angle to rotate the matrix by
-	 * @returns {mat4} out
-	 */
-	mat4.scalar.rotateX = function (out, a, rad) {
-	    var s = Math.sin(rad),
-	        c = Math.cos(rad),
-	        a10 = a[4],
-	        a11 = a[5],
-	        a12 = a[6],
-	        a13 = a[7],
-	        a20 = a[8],
-	        a21 = a[9],
-	        a22 = a[10],
-	        a23 = a[11];
-	
-	    if (a !== out) { // If the source and destination differ, copy the unchanged rows
-	        out[0]  = a[0];
-	        out[1]  = a[1];
-	        out[2]  = a[2];
-	        out[3]  = a[3];
-	        out[12] = a[12];
-	        out[13] = a[13];
-	        out[14] = a[14];
-	        out[15] = a[15];
-	    }
-	
-	    // Perform axis-specific matrix multiplication
-	    out[4] = a10 * c + a20 * s;
-	    out[5] = a11 * c + a21 * s;
-	    out[6] = a12 * c + a22 * s;
-	    out[7] = a13 * c + a23 * s;
-	    out[8] = a20 * c - a10 * s;
-	    out[9] = a21 * c - a11 * s;
-	    out[10] = a22 * c - a12 * s;
-	    out[11] = a23 * c - a13 * s;
-	    return out;
-	};
-	
-	/**
-	 * Rotates a matrix by the given angle around the X axis using SIMD
-	 *
-	 * @param {mat4} out the receiving matrix
-	 * @param {mat4} a the matrix to rotate
-	 * @param {Number} rad the angle to rotate the matrix by
-	 * @returns {mat4} out
-	 */
-	mat4.SIMD.rotateX = function (out, a, rad) {
-	    var s = SIMD.Float32x4.splat(Math.sin(rad)),
-	        c = SIMD.Float32x4.splat(Math.cos(rad));
-	
-	    if (a !== out) { // If the source and destination differ, copy the unchanged rows
-	      out[0]  = a[0];
-	      out[1]  = a[1];
-	      out[2]  = a[2];
-	      out[3]  = a[3];
-	      out[12] = a[12];
-	      out[13] = a[13];
-	      out[14] = a[14];
-	      out[15] = a[15];
-	    }
-	
-	    // Perform axis-specific matrix multiplication
-	    var a_1 = SIMD.Float32x4.load(a, 4);
-	    var a_2 = SIMD.Float32x4.load(a, 8);
-	    SIMD.Float32x4.store(out, 4,
-	                         SIMD.Float32x4.add(SIMD.Float32x4.mul(a_1, c), SIMD.Float32x4.mul(a_2, s)));
-	    SIMD.Float32x4.store(out, 8,
-	                         SIMD.Float32x4.sub(SIMD.Float32x4.mul(a_2, c), SIMD.Float32x4.mul(a_1, s)));
-	    return out;
-	};
-	
-	/**
-	 * Rotates a matrix by the given angle around the X axis using SIMD if availabe and enabled
-	 *
-	 * @param {mat4} out the receiving matrix
-	 * @param {mat4} a the matrix to rotate
-	 * @param {Number} rad the angle to rotate the matrix by
-	 * @returns {mat4} out
-	 */
-	mat4.rotateX = glMatrix.USE_SIMD ? mat4.SIMD.rotateX : mat4.scalar.rotateX;
-	
-	/**
-	 * Rotates a matrix by the given angle around the Y axis not using SIMD
-	 *
-	 * @param {mat4} out the receiving matrix
-	 * @param {mat4} a the matrix to rotate
-	 * @param {Number} rad the angle to rotate the matrix by
-	 * @returns {mat4} out
-	 */
-	mat4.scalar.rotateY = function (out, a, rad) {
-	    var s = Math.sin(rad),
-	        c = Math.cos(rad),
-	        a00 = a[0],
-	        a01 = a[1],
-	        a02 = a[2],
-	        a03 = a[3],
-	        a20 = a[8],
-	        a21 = a[9],
-	        a22 = a[10],
-	        a23 = a[11];
-	
-	    if (a !== out) { // If the source and destination differ, copy the unchanged rows
-	        out[4]  = a[4];
-	        out[5]  = a[5];
-	        out[6]  = a[6];
-	        out[7]  = a[7];
-	        out[12] = a[12];
-	        out[13] = a[13];
-	        out[14] = a[14];
-	        out[15] = a[15];
-	    }
-	
-	    // Perform axis-specific matrix multiplication
-	    out[0] = a00 * c - a20 * s;
-	    out[1] = a01 * c - a21 * s;
-	    out[2] = a02 * c - a22 * s;
-	    out[3] = a03 * c - a23 * s;
-	    out[8] = a00 * s + a20 * c;
-	    out[9] = a01 * s + a21 * c;
-	    out[10] = a02 * s + a22 * c;
-	    out[11] = a03 * s + a23 * c;
-	    return out;
-	};
-	
-	/**
-	 * Rotates a matrix by the given angle around the Y axis using SIMD
-	 *
-	 * @param {mat4} out the receiving matrix
-	 * @param {mat4} a the matrix to rotate
-	 * @param {Number} rad the angle to rotate the matrix by
-	 * @returns {mat4} out
-	 */
-	mat4.SIMD.rotateY = function (out, a, rad) {
-	    var s = SIMD.Float32x4.splat(Math.sin(rad)),
-	        c = SIMD.Float32x4.splat(Math.cos(rad));
-	
-	    if (a !== out) { // If the source and destination differ, copy the unchanged rows
-	        out[4]  = a[4];
-	        out[5]  = a[5];
-	        out[6]  = a[6];
-	        out[7]  = a[7];
-	        out[12] = a[12];
-	        out[13] = a[13];
-	        out[14] = a[14];
-	        out[15] = a[15];
-	    }
-	
-	    // Perform axis-specific matrix multiplication
-	    var a_0 = SIMD.Float32x4.load(a, 0);
-	    var a_2 = SIMD.Float32x4.load(a, 8);
-	    SIMD.Float32x4.store(out, 0,
-	                         SIMD.Float32x4.sub(SIMD.Float32x4.mul(a_0, c), SIMD.Float32x4.mul(a_2, s)));
-	    SIMD.Float32x4.store(out, 8,
-	                         SIMD.Float32x4.add(SIMD.Float32x4.mul(a_0, s), SIMD.Float32x4.mul(a_2, c)));
-	    return out;
-	};
-	
-	/**
-	 * Rotates a matrix by the given angle around the Y axis if SIMD available and enabled
-	 *
-	 * @param {mat4} out the receiving matrix
-	 * @param {mat4} a the matrix to rotate
-	 * @param {Number} rad the angle to rotate the matrix by
-	 * @returns {mat4} out
-	 */
-	 mat4.rotateY = glMatrix.USE_SIMD ? mat4.SIMD.rotateY : mat4.scalar.rotateY;
-	
-	/**
-	 * Rotates a matrix by the given angle around the Z axis not using SIMD
-	 *
-	 * @param {mat4} out the receiving matrix
-	 * @param {mat4} a the matrix to rotate
-	 * @param {Number} rad the angle to rotate the matrix by
-	 * @returns {mat4} out
-	 */
-	mat4.scalar.rotateZ = function (out, a, rad) {
-	    var s = Math.sin(rad),
-	        c = Math.cos(rad),
-	        a00 = a[0],
-	        a01 = a[1],
-	        a02 = a[2],
-	        a03 = a[3],
-	        a10 = a[4],
-	        a11 = a[5],
-	        a12 = a[6],
-	        a13 = a[7];
-	
-	    if (a !== out) { // If the source and destination differ, copy the unchanged last row
-	        out[8]  = a[8];
-	        out[9]  = a[9];
-	        out[10] = a[10];
-	        out[11] = a[11];
-	        out[12] = a[12];
-	        out[13] = a[13];
-	        out[14] = a[14];
-	        out[15] = a[15];
-	    }
-	
-	    // Perform axis-specific matrix multiplication
-	    out[0] = a00 * c + a10 * s;
-	    out[1] = a01 * c + a11 * s;
-	    out[2] = a02 * c + a12 * s;
-	    out[3] = a03 * c + a13 * s;
-	    out[4] = a10 * c - a00 * s;
-	    out[5] = a11 * c - a01 * s;
-	    out[6] = a12 * c - a02 * s;
-	    out[7] = a13 * c - a03 * s;
-	    return out;
-	};
-	
-	/**
-	 * Rotates a matrix by the given angle around the Z axis using SIMD
-	 *
-	 * @param {mat4} out the receiving matrix
-	 * @param {mat4} a the matrix to rotate
-	 * @param {Number} rad the angle to rotate the matrix by
-	 * @returns {mat4} out
-	 */
-	mat4.SIMD.rotateZ = function (out, a, rad) {
-	    var s = SIMD.Float32x4.splat(Math.sin(rad)),
-	        c = SIMD.Float32x4.splat(Math.cos(rad));
-	
-	    if (a !== out) { // If the source and destination differ, copy the unchanged last row
-	        out[8]  = a[8];
-	        out[9]  = a[9];
-	        out[10] = a[10];
-	        out[11] = a[11];
-	        out[12] = a[12];
-	        out[13] = a[13];
-	        out[14] = a[14];
-	        out[15] = a[15];
-	    }
-	
-	    // Perform axis-specific matrix multiplication
-	    var a_0 = SIMD.Float32x4.load(a, 0);
-	    var a_1 = SIMD.Float32x4.load(a, 4);
-	    SIMD.Float32x4.store(out, 0,
-	                         SIMD.Float32x4.add(SIMD.Float32x4.mul(a_0, c), SIMD.Float32x4.mul(a_1, s)));
-	    SIMD.Float32x4.store(out, 4,
-	                         SIMD.Float32x4.sub(SIMD.Float32x4.mul(a_1, c), SIMD.Float32x4.mul(a_0, s)));
-	    return out;
-	};
-	
-	/**
-	 * Rotates a matrix by the given angle around the Z axis if SIMD available and enabled
-	 *
-	 * @param {mat4} out the receiving matrix
-	 * @param {mat4} a the matrix to rotate
-	 * @param {Number} rad the angle to rotate the matrix by
-	 * @returns {mat4} out
-	 */
-	 mat4.rotateZ = glMatrix.USE_SIMD ? mat4.SIMD.rotateZ : mat4.scalar.rotateZ;
-	
-	/**
-	 * Creates a matrix from a vector translation
-	 * This is equivalent to (but much faster than):
-	 *
-	 *     mat4.identity(dest);
-	 *     mat4.translate(dest, dest, vec);
-	 *
-	 * @param {mat4} out mat4 receiving operation result
-	 * @param {vec3} v Translation vector
-	 * @returns {mat4} out
-	 */
-	mat4.fromTranslation = function(out, v) {
-	    out[0] = 1;
-	    out[1] = 0;
-	    out[2] = 0;
-	    out[3] = 0;
-	    out[4] = 0;
-	    out[5] = 1;
-	    out[6] = 0;
-	    out[7] = 0;
-	    out[8] = 0;
-	    out[9] = 0;
-	    out[10] = 1;
-	    out[11] = 0;
-	    out[12] = v[0];
-	    out[13] = v[1];
-	    out[14] = v[2];
-	    out[15] = 1;
-	    return out;
-	}
-	
-	/**
-	 * Creates a matrix from a vector scaling
-	 * This is equivalent to (but much faster than):
-	 *
-	 *     mat4.identity(dest);
-	 *     mat4.scale(dest, dest, vec);
-	 *
-	 * @param {mat4} out mat4 receiving operation result
-	 * @param {vec3} v Scaling vector
-	 * @returns {mat4} out
-	 */
-	mat4.fromScaling = function(out, v) {
-	    out[0] = v[0];
-	    out[1] = 0;
-	    out[2] = 0;
-	    out[3] = 0;
-	    out[4] = 0;
-	    out[5] = v[1];
-	    out[6] = 0;
-	    out[7] = 0;
-	    out[8] = 0;
-	    out[9] = 0;
-	    out[10] = v[2];
-	    out[11] = 0;
-	    out[12] = 0;
-	    out[13] = 0;
-	    out[14] = 0;
-	    out[15] = 1;
-	    return out;
-	}
-	
-	/**
-	 * Creates a matrix from a given angle around a given axis
-	 * This is equivalent to (but much faster than):
-	 *
-	 *     mat4.identity(dest);
-	 *     mat4.rotate(dest, dest, rad, axis);
-	 *
-	 * @param {mat4} out mat4 receiving operation result
-	 * @param {Number} rad the angle to rotate the matrix by
-	 * @param {vec3} axis the axis to rotate around
-	 * @returns {mat4} out
-	 */
-	mat4.fromRotation = function(out, rad, axis) {
-	    var x = axis[0], y = axis[1], z = axis[2],
-	        len = Math.sqrt(x * x + y * y + z * z),
-	        s, c, t;
-	
-	    if (Math.abs(len) < glMatrix.EPSILON) { return null; }
-	
-	    len = 1 / len;
-	    x *= len;
-	    y *= len;
-	    z *= len;
-	
-	    s = Math.sin(rad);
-	    c = Math.cos(rad);
-	    t = 1 - c;
-	
-	    // Perform rotation-specific matrix multiplication
-	    out[0] = x * x * t + c;
-	    out[1] = y * x * t + z * s;
-	    out[2] = z * x * t - y * s;
-	    out[3] = 0;
-	    out[4] = x * y * t - z * s;
-	    out[5] = y * y * t + c;
-	    out[6] = z * y * t + x * s;
-	    out[7] = 0;
-	    out[8] = x * z * t + y * s;
-	    out[9] = y * z * t - x * s;
-	    out[10] = z * z * t + c;
-	    out[11] = 0;
-	    out[12] = 0;
-	    out[13] = 0;
-	    out[14] = 0;
-	    out[15] = 1;
-	    return out;
-	}
-	
-	/**
-	 * Creates a matrix from the given angle around the X axis
-	 * This is equivalent to (but much faster than):
-	 *
-	 *     mat4.identity(dest);
-	 *     mat4.rotateX(dest, dest, rad);
-	 *
-	 * @param {mat4} out mat4 receiving operation result
-	 * @param {Number} rad the angle to rotate the matrix by
-	 * @returns {mat4} out
-	 */
-	mat4.fromXRotation = function(out, rad) {
-	    var s = Math.sin(rad),
-	        c = Math.cos(rad);
-	
-	    // Perform axis-specific matrix multiplication
-	    out[0]  = 1;
-	    out[1]  = 0;
-	    out[2]  = 0;
-	    out[3]  = 0;
-	    out[4] = 0;
-	    out[5] = c;
-	    out[6] = s;
-	    out[7] = 0;
-	    out[8] = 0;
-	    out[9] = -s;
-	    out[10] = c;
-	    out[11] = 0;
-	    out[12] = 0;
-	    out[13] = 0;
-	    out[14] = 0;
-	    out[15] = 1;
-	    return out;
-	}
-	
-	/**
-	 * Creates a matrix from the given angle around the Y axis
-	 * This is equivalent to (but much faster than):
-	 *
-	 *     mat4.identity(dest);
-	 *     mat4.rotateY(dest, dest, rad);
-	 *
-	 * @param {mat4} out mat4 receiving operation result
-	 * @param {Number} rad the angle to rotate the matrix by
-	 * @returns {mat4} out
-	 */
-	mat4.fromYRotation = function(out, rad) {
-	    var s = Math.sin(rad),
-	        c = Math.cos(rad);
-	
-	    // Perform axis-specific matrix multiplication
-	    out[0]  = c;
-	    out[1]  = 0;
-	    out[2]  = -s;
-	    out[3]  = 0;
-	    out[4] = 0;
-	    out[5] = 1;
-	    out[6] = 0;
-	    out[7] = 0;
-	    out[8] = s;
-	    out[9] = 0;
-	    out[10] = c;
-	    out[11] = 0;
-	    out[12] = 0;
-	    out[13] = 0;
-	    out[14] = 0;
-	    out[15] = 1;
-	    return out;
-	}
-	
-	/**
-	 * Creates a matrix from the given angle around the Z axis
-	 * This is equivalent to (but much faster than):
-	 *
-	 *     mat4.identity(dest);
-	 *     mat4.rotateZ(dest, dest, rad);
-	 *
-	 * @param {mat4} out mat4 receiving operation result
-	 * @param {Number} rad the angle to rotate the matrix by
-	 * @returns {mat4} out
-	 */
-	mat4.fromZRotation = function(out, rad) {
-	    var s = Math.sin(rad),
-	        c = Math.cos(rad);
-	
-	    // Perform axis-specific matrix multiplication
-	    out[0]  = c;
-	    out[1]  = s;
-	    out[2]  = 0;
-	    out[3]  = 0;
-	    out[4] = -s;
-	    out[5] = c;
-	    out[6] = 0;
-	    out[7] = 0;
-	    out[8] = 0;
-	    out[9] = 0;
-	    out[10] = 1;
-	    out[11] = 0;
-	    out[12] = 0;
-	    out[13] = 0;
-	    out[14] = 0;
-	    out[15] = 1;
-	    return out;
-	}
-	
-	/**
-	 * Creates a matrix from a quaternion rotation and vector translation
-	 * This is equivalent to (but much faster than):
-	 *
-	 *     mat4.identity(dest);
-	 *     mat4.translate(dest, vec);
-	 *     var quatMat = mat4.create();
-	 *     quat4.toMat4(quat, quatMat);
-	 *     mat4.multiply(dest, quatMat);
-	 *
-	 * @param {mat4} out mat4 receiving operation result
-	 * @param {quat4} q Rotation quaternion
-	 * @param {vec3} v Translation vector
-	 * @returns {mat4} out
-	 */
-	mat4.fromRotationTranslation = function (out, q, v) {
-	    // Quaternion math
-	    var x = q[0], y = q[1], z = q[2], w = q[3],
-	        x2 = x + x,
-	        y2 = y + y,
-	        z2 = z + z,
-	
-	        xx = x * x2,
-	        xy = x * y2,
-	        xz = x * z2,
-	        yy = y * y2,
-	        yz = y * z2,
-	        zz = z * z2,
-	        wx = w * x2,
-	        wy = w * y2,
-	        wz = w * z2;
-	
-	    out[0] = 1 - (yy + zz);
-	    out[1] = xy + wz;
-	    out[2] = xz - wy;
-	    out[3] = 0;
-	    out[4] = xy - wz;
-	    out[5] = 1 - (xx + zz);
-	    out[6] = yz + wx;
-	    out[7] = 0;
-	    out[8] = xz + wy;
-	    out[9] = yz - wx;
-	    out[10] = 1 - (xx + yy);
-	    out[11] = 0;
-	    out[12] = v[0];
-	    out[13] = v[1];
-	    out[14] = v[2];
-	    out[15] = 1;
-	
-	    return out;
-	};
-	
-	/**
-	 * Returns the translation vector component of a transformation
-	 *  matrix. If a matrix is built with fromRotationTranslation,
-	 *  the returned vector will be the same as the translation vector
-	 *  originally supplied.
-	 * @param  {vec3} out Vector to receive translation component
-	 * @param  {mat4} mat Matrix to be decomposed (input)
-	 * @return {vec3} out
-	 */
-	mat4.getTranslation = function (out, mat) {
-	  out[0] = mat[12];
-	  out[1] = mat[13];
-	  out[2] = mat[14];
-	
-	  return out;
-	};
-	
-	/**
-	 * Returns a quaternion representing the rotational component
-	 *  of a transformation matrix. If a matrix is built with
-	 *  fromRotationTranslation, the returned quaternion will be the
-	 *  same as the quaternion originally supplied.
-	 * @param {quat} out Quaternion to receive the rotation component
-	 * @param {mat4} mat Matrix to be decomposed (input)
-	 * @return {quat} out
-	 */
-	mat4.getRotation = function (out, mat) {
-	  // Algorithm taken from http://www.euclideanspace.com/maths/geometry/rotations/conversions/matrixToQuaternion/index.htm
-	  var trace = mat[0] + mat[5] + mat[10];
-	  var S = 0;
-	
-	  if (trace > 0) { 
-	    S = Math.sqrt(trace + 1.0) * 2;
-	    out[3] = 0.25 * S;
-	    out[0] = (mat[6] - mat[9]) / S;
-	    out[1] = (mat[8] - mat[2]) / S; 
-	    out[2] = (mat[1] - mat[4]) / S; 
-	  } else if ((mat[0] > mat[5])&(mat[0] > mat[10])) { 
-	    S = Math.sqrt(1.0 + mat[0] - mat[5] - mat[10]) * 2;
-	    out[3] = (mat[6] - mat[9]) / S;
-	    out[0] = 0.25 * S;
-	    out[1] = (mat[1] + mat[4]) / S; 
-	    out[2] = (mat[8] + mat[2]) / S; 
-	  } else if (mat[5] > mat[10]) { 
-	    S = Math.sqrt(1.0 + mat[5] - mat[0] - mat[10]) * 2;
-	    out[3] = (mat[8] - mat[2]) / S;
-	    out[0] = (mat[1] + mat[4]) / S; 
-	    out[1] = 0.25 * S;
-	    out[2] = (mat[6] + mat[9]) / S; 
-	  } else { 
-	    S = Math.sqrt(1.0 + mat[10] - mat[0] - mat[5]) * 2;
-	    out[3] = (mat[1] - mat[4]) / S;
-	    out[0] = (mat[8] + mat[2]) / S;
-	    out[1] = (mat[6] + mat[9]) / S;
-	    out[2] = 0.25 * S;
-	  }
-	
-	  return out;
-	};
-	
-	/**
-	 * Creates a matrix from a quaternion rotation, vector translation and vector scale
-	 * This is equivalent to (but much faster than):
-	 *
-	 *     mat4.identity(dest);
-	 *     mat4.translate(dest, vec);
-	 *     var quatMat = mat4.create();
-	 *     quat4.toMat4(quat, quatMat);
-	 *     mat4.multiply(dest, quatMat);
-	 *     mat4.scale(dest, scale)
-	 *
-	 * @param {mat4} out mat4 receiving operation result
-	 * @param {quat4} q Rotation quaternion
-	 * @param {vec3} v Translation vector
-	 * @param {vec3} s Scaling vector
-	 * @returns {mat4} out
-	 */
-	mat4.fromRotationTranslationScale = function (out, q, v, s) {
-	    // Quaternion math
-	    var x = q[0], y = q[1], z = q[2], w = q[3],
-	        x2 = x + x,
-	        y2 = y + y,
-	        z2 = z + z,
-	
-	        xx = x * x2,
-	        xy = x * y2,
-	        xz = x * z2,
-	        yy = y * y2,
-	        yz = y * z2,
-	        zz = z * z2,
-	        wx = w * x2,
-	        wy = w * y2,
-	        wz = w * z2,
-	        sx = s[0],
-	        sy = s[1],
-	        sz = s[2];
-	
-	    out[0] = (1 - (yy + zz)) * sx;
-	    out[1] = (xy + wz) * sx;
-	    out[2] = (xz - wy) * sx;
-	    out[3] = 0;
-	    out[4] = (xy - wz) * sy;
-	    out[5] = (1 - (xx + zz)) * sy;
-	    out[6] = (yz + wx) * sy;
-	    out[7] = 0;
-	    out[8] = (xz + wy) * sz;
-	    out[9] = (yz - wx) * sz;
-	    out[10] = (1 - (xx + yy)) * sz;
-	    out[11] = 0;
-	    out[12] = v[0];
-	    out[13] = v[1];
-	    out[14] = v[2];
-	    out[15] = 1;
-	
-	    return out;
-	};
-	
-	/**
-	 * Creates a matrix from a quaternion rotation, vector translation and vector scale, rotating and scaling around the given origin
-	 * This is equivalent to (but much faster than):
-	 *
-	 *     mat4.identity(dest);
-	 *     mat4.translate(dest, vec);
-	 *     mat4.translate(dest, origin);
-	 *     var quatMat = mat4.create();
-	 *     quat4.toMat4(quat, quatMat);
-	 *     mat4.multiply(dest, quatMat);
-	 *     mat4.scale(dest, scale)
-	 *     mat4.translate(dest, negativeOrigin);
-	 *
-	 * @param {mat4} out mat4 receiving operation result
-	 * @param {quat4} q Rotation quaternion
-	 * @param {vec3} v Translation vector
-	 * @param {vec3} s Scaling vector
-	 * @param {vec3} o The origin vector around which to scale and rotate
-	 * @returns {mat4} out
-	 */
-	mat4.fromRotationTranslationScaleOrigin = function (out, q, v, s, o) {
-	  // Quaternion math
-	  var x = q[0], y = q[1], z = q[2], w = q[3],
-	      x2 = x + x,
-	      y2 = y + y,
-	      z2 = z + z,
-	
-	      xx = x * x2,
-	      xy = x * y2,
-	      xz = x * z2,
-	      yy = y * y2,
-	      yz = y * z2,
-	      zz = z * z2,
-	      wx = w * x2,
-	      wy = w * y2,
-	      wz = w * z2,
-	
-	      sx = s[0],
-	      sy = s[1],
-	      sz = s[2],
-	
-	      ox = o[0],
-	      oy = o[1],
-	      oz = o[2];
-	
-	  out[0] = (1 - (yy + zz)) * sx;
-	  out[1] = (xy + wz) * sx;
-	  out[2] = (xz - wy) * sx;
-	  out[3] = 0;
-	  out[4] = (xy - wz) * sy;
-	  out[5] = (1 - (xx + zz)) * sy;
-	  out[6] = (yz + wx) * sy;
-	  out[7] = 0;
-	  out[8] = (xz + wy) * sz;
-	  out[9] = (yz - wx) * sz;
-	  out[10] = (1 - (xx + yy)) * sz;
-	  out[11] = 0;
-	  out[12] = v[0] + ox - (out[0] * ox + out[4] * oy + out[8] * oz);
-	  out[13] = v[1] + oy - (out[1] * ox + out[5] * oy + out[9] * oz);
-	  out[14] = v[2] + oz - (out[2] * ox + out[6] * oy + out[10] * oz);
-	  out[15] = 1;
-	
-	  return out;
-	};
-	
-	/**
-	 * Calculates a 4x4 matrix from the given quaternion
-	 *
-	 * @param {mat4} out mat4 receiving operation result
-	 * @param {quat} q Quaternion to create matrix from
-	 *
-	 * @returns {mat4} out
-	 */
-	mat4.fromQuat = function (out, q) {
-	    var x = q[0], y = q[1], z = q[2], w = q[3],
-	        x2 = x + x,
-	        y2 = y + y,
-	        z2 = z + z,
-	
-	        xx = x * x2,
-	        yx = y * x2,
-	        yy = y * y2,
-	        zx = z * x2,
-	        zy = z * y2,
-	        zz = z * z2,
-	        wx = w * x2,
-	        wy = w * y2,
-	        wz = w * z2;
-	
-	    out[0] = 1 - yy - zz;
-	    out[1] = yx + wz;
-	    out[2] = zx - wy;
-	    out[3] = 0;
-	
-	    out[4] = yx - wz;
-	    out[5] = 1 - xx - zz;
-	    out[6] = zy + wx;
-	    out[7] = 0;
-	
-	    out[8] = zx + wy;
-	    out[9] = zy - wx;
-	    out[10] = 1 - xx - yy;
-	    out[11] = 0;
-	
-	    out[12] = 0;
-	    out[13] = 0;
-	    out[14] = 0;
-	    out[15] = 1;
-	
-	    return out;
-	};
-	
-	/**
-	 * Generates a frustum matrix with the given bounds
-	 *
-	 * @param {mat4} out mat4 frustum matrix will be written into
-	 * @param {Number} left Left bound of the frustum
-	 * @param {Number} right Right bound of the frustum
-	 * @param {Number} bottom Bottom bound of the frustum
-	 * @param {Number} top Top bound of the frustum
-	 * @param {Number} near Near bound of the frustum
-	 * @param {Number} far Far bound of the frustum
-	 * @returns {mat4} out
-	 */
-	mat4.frustum = function (out, left, right, bottom, top, near, far) {
-	    var rl = 1 / (right - left),
-	        tb = 1 / (top - bottom),
-	        nf = 1 / (near - far);
-	    out[0] = (near * 2) * rl;
-	    out[1] = 0;
-	    out[2] = 0;
-	    out[3] = 0;
-	    out[4] = 0;
-	    out[5] = (near * 2) * tb;
-	    out[6] = 0;
-	    out[7] = 0;
-	    out[8] = (right + left) * rl;
-	    out[9] = (top + bottom) * tb;
-	    out[10] = (far + near) * nf;
-	    out[11] = -1;
-	    out[12] = 0;
-	    out[13] = 0;
-	    out[14] = (far * near * 2) * nf;
-	    out[15] = 0;
-	    return out;
-	};
-	
-	/**
-	 * Generates a perspective projection matrix with the given bounds
-	 *
-	 * @param {mat4} out mat4 frustum matrix will be written into
-	 * @param {number} fovy Vertical field of view in radians
-	 * @param {number} aspect Aspect ratio. typically viewport width/height
-	 * @param {number} near Near bound of the frustum
-	 * @param {number} far Far bound of the frustum
-	 * @returns {mat4} out
-	 */
-	mat4.perspective = function (out, fovy, aspect, near, far) {
-	    var f = 1.0 / Math.tan(fovy / 2),
-	        nf = 1 / (near - far);
-	    out[0] = f / aspect;
-	    out[1] = 0;
-	    out[2] = 0;
-	    out[3] = 0;
-	    out[4] = 0;
-	    out[5] = f;
-	    out[6] = 0;
-	    out[7] = 0;
-	    out[8] = 0;
-	    out[9] = 0;
-	    out[10] = (far + near) * nf;
-	    out[11] = -1;
-	    out[12] = 0;
-	    out[13] = 0;
-	    out[14] = (2 * far * near) * nf;
-	    out[15] = 0;
-	    return out;
-	};
-	
-	/**
-	 * Generates a perspective projection matrix with the given field of view.
-	 * This is primarily useful for generating projection matrices to be used
-	 * with the still experiemental WebVR API.
-	 *
-	 * @param {mat4} out mat4 frustum matrix will be written into
-	 * @param {Object} fov Object containing the following values: upDegrees, downDegrees, leftDegrees, rightDegrees
-	 * @param {number} near Near bound of the frustum
-	 * @param {number} far Far bound of the frustum
-	 * @returns {mat4} out
-	 */
-	mat4.perspectiveFromFieldOfView = function (out, fov, near, far) {
-	    var upTan = Math.tan(fov.upDegrees * Math.PI/180.0),
-	        downTan = Math.tan(fov.downDegrees * Math.PI/180.0),
-	        leftTan = Math.tan(fov.leftDegrees * Math.PI/180.0),
-	        rightTan = Math.tan(fov.rightDegrees * Math.PI/180.0),
-	        xScale = 2.0 / (leftTan + rightTan),
-	        yScale = 2.0 / (upTan + downTan);
-	
-	    out[0] = xScale;
-	    out[1] = 0.0;
-	    out[2] = 0.0;
-	    out[3] = 0.0;
-	    out[4] = 0.0;
-	    out[5] = yScale;
-	    out[6] = 0.0;
-	    out[7] = 0.0;
-	    out[8] = -((leftTan - rightTan) * xScale * 0.5);
-	    out[9] = ((upTan - downTan) * yScale * 0.5);
-	    out[10] = far / (near - far);
-	    out[11] = -1.0;
-	    out[12] = 0.0;
-	    out[13] = 0.0;
-	    out[14] = (far * near) / (near - far);
-	    out[15] = 0.0;
-	    return out;
-	}
-	
-	/**
-	 * Generates a orthogonal projection matrix with the given bounds
-	 *
-	 * @param {mat4} out mat4 frustum matrix will be written into
-	 * @param {number} left Left bound of the frustum
-	 * @param {number} right Right bound of the frustum
-	 * @param {number} bottom Bottom bound of the frustum
-	 * @param {number} top Top bound of the frustum
-	 * @param {number} near Near bound of the frustum
-	 * @param {number} far Far bound of the frustum
-	 * @returns {mat4} out
-	 */
-	mat4.ortho = function (out, left, right, bottom, top, near, far) {
-	    var lr = 1 / (left - right),
-	        bt = 1 / (bottom - top),
-	        nf = 1 / (near - far);
-	    out[0] = -2 * lr;
-	    out[1] = 0;
-	    out[2] = 0;
-	    out[3] = 0;
-	    out[4] = 0;
-	    out[5] = -2 * bt;
-	    out[6] = 0;
-	    out[7] = 0;
-	    out[8] = 0;
-	    out[9] = 0;
-	    out[10] = 2 * nf;
-	    out[11] = 0;
-	    out[12] = (left + right) * lr;
-	    out[13] = (top + bottom) * bt;
-	    out[14] = (far + near) * nf;
-	    out[15] = 1;
-	    return out;
-	};
-	
-	/**
-	 * Generates a look-at matrix with the given eye position, focal point, and up axis
-	 *
-	 * @param {mat4} out mat4 frustum matrix will be written into
-	 * @param {vec3} eye Position of the viewer
-	 * @param {vec3} center Point the viewer is looking at
-	 * @param {vec3} up vec3 pointing up
-	 * @returns {mat4} out
-	 */
-	mat4.lookAt = function (out, eye, center, up) {
-	    var x0, x1, x2, y0, y1, y2, z0, z1, z2, len,
-	        eyex = eye[0],
-	        eyey = eye[1],
-	        eyez = eye[2],
-	        upx = up[0],
-	        upy = up[1],
-	        upz = up[2],
-	        centerx = center[0],
-	        centery = center[1],
-	        centerz = center[2];
-	
-	    if (Math.abs(eyex - centerx) < glMatrix.EPSILON &&
-	        Math.abs(eyey - centery) < glMatrix.EPSILON &&
-	        Math.abs(eyez - centerz) < glMatrix.EPSILON) {
-	        return mat4.identity(out);
-	    }
-	
-	    z0 = eyex - centerx;
-	    z1 = eyey - centery;
-	    z2 = eyez - centerz;
-	
-	    len = 1 / Math.sqrt(z0 * z0 + z1 * z1 + z2 * z2);
-	    z0 *= len;
-	    z1 *= len;
-	    z2 *= len;
-	
-	    x0 = upy * z2 - upz * z1;
-	    x1 = upz * z0 - upx * z2;
-	    x2 = upx * z1 - upy * z0;
-	    len = Math.sqrt(x0 * x0 + x1 * x1 + x2 * x2);
-	    if (!len) {
-	        x0 = 0;
-	        x1 = 0;
-	        x2 = 0;
-	    } else {
-	        len = 1 / len;
-	        x0 *= len;
-	        x1 *= len;
-	        x2 *= len;
-	    }
-	
-	    y0 = z1 * x2 - z2 * x1;
-	    y1 = z2 * x0 - z0 * x2;
-	    y2 = z0 * x1 - z1 * x0;
-	
-	    len = Math.sqrt(y0 * y0 + y1 * y1 + y2 * y2);
-	    if (!len) {
-	        y0 = 0;
-	        y1 = 0;
-	        y2 = 0;
-	    } else {
-	        len = 1 / len;
-	        y0 *= len;
-	        y1 *= len;
-	        y2 *= len;
-	    }
-	
-	    out[0] = x0;
-	    out[1] = y0;
-	    out[2] = z0;
-	    out[3] = 0;
-	    out[4] = x1;
-	    out[5] = y1;
-	    out[6] = z1;
-	    out[7] = 0;
-	    out[8] = x2;
-	    out[9] = y2;
-	    out[10] = z2;
-	    out[11] = 0;
-	    out[12] = -(x0 * eyex + x1 * eyey + x2 * eyez);
-	    out[13] = -(y0 * eyex + y1 * eyey + y2 * eyez);
-	    out[14] = -(z0 * eyex + z1 * eyey + z2 * eyez);
-	    out[15] = 1;
-	
-	    return out;
-	};
-	
-	/**
-	 * Returns a string representation of a mat4
-	 *
-	 * @param {mat4} mat matrix to represent as a string
-	 * @returns {String} string representation of the matrix
-	 */
-	mat4.str = function (a) {
-	    return 'mat4(' + a[0] + ', ' + a[1] + ', ' + a[2] + ', ' + a[3] + ', ' +
-	                    a[4] + ', ' + a[5] + ', ' + a[6] + ', ' + a[7] + ', ' +
-	                    a[8] + ', ' + a[9] + ', ' + a[10] + ', ' + a[11] + ', ' +
-	                    a[12] + ', ' + a[13] + ', ' + a[14] + ', ' + a[15] + ')';
-	};
-	
-	/**
-	 * Returns Frobenius norm of a mat4
-	 *
-	 * @param {mat4} a the matrix to calculate Frobenius norm of
-	 * @returns {Number} Frobenius norm
-	 */
-	mat4.frob = function (a) {
-	    return(Math.sqrt(Math.pow(a[0], 2) + Math.pow(a[1], 2) + Math.pow(a[2], 2) + Math.pow(a[3], 2) + Math.pow(a[4], 2) + Math.pow(a[5], 2) + Math.pow(a[6], 2) + Math.pow(a[7], 2) + Math.pow(a[8], 2) + Math.pow(a[9], 2) + Math.pow(a[10], 2) + Math.pow(a[11], 2) + Math.pow(a[12], 2) + Math.pow(a[13], 2) + Math.pow(a[14], 2) + Math.pow(a[15], 2) ))
-	};
-	
-	/**
-	 * Adds two mat4's
-	 *
-	 * @param {mat4} out the receiving matrix
-	 * @param {mat4} a the first operand
-	 * @param {mat4} b the second operand
-	 * @returns {mat4} out
-	 */
-	mat4.add = function(out, a, b) {
-	    out[0] = a[0] + b[0];
-	    out[1] = a[1] + b[1];
-	    out[2] = a[2] + b[2];
-	    out[3] = a[3] + b[3];
-	    out[4] = a[4] + b[4];
-	    out[5] = a[5] + b[5];
-	    out[6] = a[6] + b[6];
-	    out[7] = a[7] + b[7];
-	    out[8] = a[8] + b[8];
-	    out[9] = a[9] + b[9];
-	    out[10] = a[10] + b[10];
-	    out[11] = a[11] + b[11];
-	    out[12] = a[12] + b[12];
-	    out[13] = a[13] + b[13];
-	    out[14] = a[14] + b[14];
-	    out[15] = a[15] + b[15];
-	    return out;
-	};
-	
-	/**
-	 * Subtracts matrix b from matrix a
-	 *
-	 * @param {mat4} out the receiving matrix
-	 * @param {mat4} a the first operand
-	 * @param {mat4} b the second operand
-	 * @returns {mat4} out
-	 */
-	mat4.subtract = function(out, a, b) {
-	    out[0] = a[0] - b[0];
-	    out[1] = a[1] - b[1];
-	    out[2] = a[2] - b[2];
-	    out[3] = a[3] - b[3];
-	    out[4] = a[4] - b[4];
-	    out[5] = a[5] - b[5];
-	    out[6] = a[6] - b[6];
-	    out[7] = a[7] - b[7];
-	    out[8] = a[8] - b[8];
-	    out[9] = a[9] - b[9];
-	    out[10] = a[10] - b[10];
-	    out[11] = a[11] - b[11];
-	    out[12] = a[12] - b[12];
-	    out[13] = a[13] - b[13];
-	    out[14] = a[14] - b[14];
-	    out[15] = a[15] - b[15];
-	    return out;
-	};
-	
-	/**
-	 * Alias for {@link mat4.subtract}
-	 * @function
-	 */
-	mat4.sub = mat4.subtract;
-	
-	/**
-	 * Multiply each element of the matrix by a scalar.
-	 *
-	 * @param {mat4} out the receiving matrix
-	 * @param {mat4} a the matrix to scale
-	 * @param {Number} b amount to scale the matrix's elements by
-	 * @returns {mat4} out
-	 */
-	mat4.multiplyScalar = function(out, a, b) {
-	    out[0] = a[0] * b;
-	    out[1] = a[1] * b;
-	    out[2] = a[2] * b;
-	    out[3] = a[3] * b;
-	    out[4] = a[4] * b;
-	    out[5] = a[5] * b;
-	    out[6] = a[6] * b;
-	    out[7] = a[7] * b;
-	    out[8] = a[8] * b;
-	    out[9] = a[9] * b;
-	    out[10] = a[10] * b;
-	    out[11] = a[11] * b;
-	    out[12] = a[12] * b;
-	    out[13] = a[13] * b;
-	    out[14] = a[14] * b;
-	    out[15] = a[15] * b;
-	    return out;
-	};
-	
-	/**
-	 * Adds two mat4's after multiplying each element of the second operand by a scalar value.
-	 *
-	 * @param {mat4} out the receiving vector
-	 * @param {mat4} a the first operand
-	 * @param {mat4} b the second operand
-	 * @param {Number} scale the amount to scale b's elements by before adding
-	 * @returns {mat4} out
-	 */
-	mat4.multiplyScalarAndAdd = function(out, a, b, scale) {
-	    out[0] = a[0] + (b[0] * scale);
-	    out[1] = a[1] + (b[1] * scale);
-	    out[2] = a[2] + (b[2] * scale);
-	    out[3] = a[3] + (b[3] * scale);
-	    out[4] = a[4] + (b[4] * scale);
-	    out[5] = a[5] + (b[5] * scale);
-	    out[6] = a[6] + (b[6] * scale);
-	    out[7] = a[7] + (b[7] * scale);
-	    out[8] = a[8] + (b[8] * scale);
-	    out[9] = a[9] + (b[9] * scale);
-	    out[10] = a[10] + (b[10] * scale);
-	    out[11] = a[11] + (b[11] * scale);
-	    out[12] = a[12] + (b[12] * scale);
-	    out[13] = a[13] + (b[13] * scale);
-	    out[14] = a[14] + (b[14] * scale);
-	    out[15] = a[15] + (b[15] * scale);
-	    return out;
-	};
-	
-	/**
-	 * Returns whether or not the matrices have exactly the same elements in the same position (when compared with ===)
-	 *
-	 * @param {mat4} a The first matrix.
-	 * @param {mat4} b The second matrix.
-	 * @returns {Boolean} True if the matrices are equal, false otherwise.
-	 */
-	mat4.exactEquals = function (a, b) {
-	    return a[0] === b[0] && a[1] === b[1] && a[2] === b[2] && a[3] === b[3] && 
-	           a[4] === b[4] && a[5] === b[5] && a[6] === b[6] && a[7] === b[7] && 
-	           a[8] === b[8] && a[9] === b[9] && a[10] === b[10] && a[11] === b[11] &&
-	           a[12] === b[12] && a[13] === b[13] && a[14] === b[14] && a[15] === b[15];
-	};
-	
-	/**
-	 * Returns whether or not the matrices have approximately the same elements in the same position.
-	 *
-	 * @param {mat4} a The first matrix.
-	 * @param {mat4} b The second matrix.
-	 * @returns {Boolean} True if the matrices are equal, false otherwise.
-	 */
-	mat4.equals = function (a, b) {
-	    var a0  = a[0],  a1  = a[1],  a2  = a[2],  a3  = a[3],
-	        a4  = a[4],  a5  = a[5],  a6  = a[6],  a7  = a[7], 
-	        a8  = a[8],  a9  = a[9],  a10 = a[10], a11 = a[11], 
-	        a12 = a[12], a13 = a[13], a14 = a[14], a15 = a[15];
-	
-	    var b0  = b[0],  b1  = b[1],  b2  = b[2],  b3  = b[3],
-	        b4  = b[4],  b5  = b[5],  b6  = b[6],  b7  = b[7], 
-	        b8  = b[8],  b9  = b[9],  b10 = b[10], b11 = b[11], 
-	        b12 = b[12], b13 = b[13], b14 = b[14], b15 = b[15];
-	
-	    return (Math.abs(a0 - b0) <= glMatrix.EPSILON*Math.max(1.0, Math.abs(a0), Math.abs(b0)) &&
-	            Math.abs(a1 - b1) <= glMatrix.EPSILON*Math.max(1.0, Math.abs(a1), Math.abs(b1)) &&
-	            Math.abs(a2 - b2) <= glMatrix.EPSILON*Math.max(1.0, Math.abs(a2), Math.abs(b2)) &&
-	            Math.abs(a3 - b3) <= glMatrix.EPSILON*Math.max(1.0, Math.abs(a3), Math.abs(b3)) &&
-	            Math.abs(a4 - b4) <= glMatrix.EPSILON*Math.max(1.0, Math.abs(a4), Math.abs(b4)) &&
-	            Math.abs(a5 - b5) <= glMatrix.EPSILON*Math.max(1.0, Math.abs(a5), Math.abs(b5)) &&
-	            Math.abs(a6 - b6) <= glMatrix.EPSILON*Math.max(1.0, Math.abs(a6), Math.abs(b6)) &&
-	            Math.abs(a7 - b7) <= glMatrix.EPSILON*Math.max(1.0, Math.abs(a7), Math.abs(b7)) &&
-	            Math.abs(a8 - b8) <= glMatrix.EPSILON*Math.max(1.0, Math.abs(a8), Math.abs(b8)) &&
-	            Math.abs(a9 - b9) <= glMatrix.EPSILON*Math.max(1.0, Math.abs(a9), Math.abs(b9)) &&
-	            Math.abs(a10 - b10) <= glMatrix.EPSILON*Math.max(1.0, Math.abs(a10), Math.abs(b10)) &&
-	            Math.abs(a11 - b11) <= glMatrix.EPSILON*Math.max(1.0, Math.abs(a11), Math.abs(b11)) &&
-	            Math.abs(a12 - b12) <= glMatrix.EPSILON*Math.max(1.0, Math.abs(a12), Math.abs(b12)) &&
-	            Math.abs(a13 - b13) <= glMatrix.EPSILON*Math.max(1.0, Math.abs(a13), Math.abs(b13)) &&
-	            Math.abs(a14 - b14) <= glMatrix.EPSILON*Math.max(1.0, Math.abs(a14), Math.abs(b14)) &&
-	            Math.abs(a15 - b15) <= glMatrix.EPSILON*Math.max(1.0, Math.abs(a15), Math.abs(b15)));
-	};
-	
-	
-	
-	module.exports = mat4;
-
-
-/***/ },
-/* 10 */
-/***/ function(module, exports, __webpack_require__) {
-
-	/* Copyright (c) 2015, Brandon Jones, Colin MacKenzie IV.
-	
-	Permission is hereby granted, free of charge, to any person obtaining a copy
-	of this software and associated documentation files (the "Software"), to deal
-	in the Software without restriction, including without limitation the rights
-	to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-	copies of the Software, and to permit persons to whom the Software is
-	furnished to do so, subject to the following conditions:
-	
-	The above copyright notice and this permission notice shall be included in
-	all copies or substantial portions of the Software.
-	
-	THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-	IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-	FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-	AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-	LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-	OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
-	THE SOFTWARE. */
-	
-	var glMatrix = __webpack_require__(5);
-	var mat3 = __webpack_require__(8);
-	var vec3 = __webpack_require__(11);
-	var vec4 = __webpack_require__(12);
-	
-	/**
-	 * @class Quaternion
-	 * @name quat
-	 */
-	var quat = {};
-	
-	/**
-	 * Creates a new identity quat
-	 *
-	 * @returns {quat} a new quaternion
-	 */
-	quat.create = function() {
-	    var out = new glMatrix.ARRAY_TYPE(4);
-	    out[0] = 0;
-	    out[1] = 0;
-	    out[2] = 0;
-	    out[3] = 1;
-	    return out;
-	};
-	
-	/**
-	 * Sets a quaternion to represent the shortest rotation from one
-	 * vector to another.
-	 *
-	 * Both vectors are assumed to be unit length.
-	 *
-	 * @param {quat} out the receiving quaternion.
-	 * @param {vec3} a the initial vector
-	 * @param {vec3} b the destination vector
-	 * @returns {quat} out
-	 */
-	quat.rotationTo = (function() {
-	    var tmpvec3 = vec3.create();
-	    var xUnitVec3 = vec3.fromValues(1,0,0);
-	    var yUnitVec3 = vec3.fromValues(0,1,0);
-	
-	    return function(out, a, b) {
-	        var dot = vec3.dot(a, b);
-	        if (dot < -0.999999) {
-	            vec3.cross(tmpvec3, xUnitVec3, a);
-	            if (vec3.length(tmpvec3) < 0.000001)
-	                vec3.cross(tmpvec3, yUnitVec3, a);
-	            vec3.normalize(tmpvec3, tmpvec3);
-	            quat.setAxisAngle(out, tmpvec3, Math.PI);
-	            return out;
-	        } else if (dot > 0.999999) {
-	            out[0] = 0;
-	            out[1] = 0;
-	            out[2] = 0;
-	            out[3] = 1;
-	            return out;
-	        } else {
-	            vec3.cross(tmpvec3, a, b);
-	            out[0] = tmpvec3[0];
-	            out[1] = tmpvec3[1];
-	            out[2] = tmpvec3[2];
-	            out[3] = 1 + dot;
-	            return quat.normalize(out, out);
-	        }
-	    };
-	})();
-	
-	/**
-	 * Sets the specified quaternion with values corresponding to the given
-	 * axes. Each axis is a vec3 and is expected to be unit length and
-	 * perpendicular to all other specified axes.
-	 *
-	 * @param {vec3} view  the vector representing the viewing direction
-	 * @param {vec3} right the vector representing the local "right" direction
-	 * @param {vec3} up    the vector representing the local "up" direction
-	 * @returns {quat} out
-	 */
-	quat.setAxes = (function() {
-	    var matr = mat3.create();
-	
-	    return function(out, view, right, up) {
-	        matr[0] = right[0];
-	        matr[3] = right[1];
-	        matr[6] = right[2];
-	
-	        matr[1] = up[0];
-	        matr[4] = up[1];
-	        matr[7] = up[2];
-	
-	        matr[2] = -view[0];
-	        matr[5] = -view[1];
-	        matr[8] = -view[2];
-	
-	        return quat.normalize(out, quat.fromMat3(out, matr));
-	    };
-	})();
-	
-	/**
-	 * Creates a new quat initialized with values from an existing quaternion
-	 *
-	 * @param {quat} a quaternion to clone
-	 * @returns {quat} a new quaternion
-	 * @function
-	 */
-	quat.clone = vec4.clone;
-	
-	/**
-	 * Creates a new quat initialized with the given values
-	 *
-	 * @param {Number} x X component
-	 * @param {Number} y Y component
-	 * @param {Number} z Z component
-	 * @param {Number} w W component
-	 * @returns {quat} a new quaternion
-	 * @function
-	 */
-	quat.fromValues = vec4.fromValues;
-	
-	/**
-	 * Copy the values from one quat to another
-	 *
-	 * @param {quat} out the receiving quaternion
-	 * @param {quat} a the source quaternion
-	 * @returns {quat} out
-	 * @function
-	 */
-	quat.copy = vec4.copy;
-	
-	/**
-	 * Set the components of a quat to the given values
-	 *
-	 * @param {quat} out the receiving quaternion
-	 * @param {Number} x X component
-	 * @param {Number} y Y component
-	 * @param {Number} z Z component
-	 * @param {Number} w W component
-	 * @returns {quat} out
-	 * @function
-	 */
-	quat.set = vec4.set;
-	
-	/**
-	 * Set a quat to the identity quaternion
-	 *
-	 * @param {quat} out the receiving quaternion
-	 * @returns {quat} out
-	 */
-	quat.identity = function(out) {
-	    out[0] = 0;
-	    out[1] = 0;
-	    out[2] = 0;
-	    out[3] = 1;
-	    return out;
-	};
-	
-	/**
-	 * Sets a quat from the given angle and rotation axis,
-	 * then returns it.
-	 *
-	 * @param {quat} out the receiving quaternion
-	 * @param {vec3} axis the axis around which to rotate
-	 * @param {Number} rad the angle in radians
-	 * @returns {quat} out
-	 **/
-	quat.setAxisAngle = function(out, axis, rad) {
-	    rad = rad * 0.5;
-	    var s = Math.sin(rad);
-	    out[0] = s * axis[0];
-	    out[1] = s * axis[1];
-	    out[2] = s * axis[2];
-	    out[3] = Math.cos(rad);
-	    return out;
-	};
-	
-	/**
-	 * Gets the rotation axis and angle for a given
-	 *  quaternion. If a quaternion is created with
-	 *  setAxisAngle, this method will return the same
-	 *  values as providied in the original parameter list
-	 *  OR functionally equivalent values.
-	 * Example: The quaternion formed by axis [0, 0, 1] and
-	 *  angle -90 is the same as the quaternion formed by
-	 *  [0, 0, 1] and 270. This method favors the latter.
-	 * @param  {vec3} out_axis  Vector receiving the axis of rotation
-	 * @param  {quat} q     Quaternion to be decomposed
-	 * @return {Number}     Angle, in radians, of the rotation
-	 */
-	quat.getAxisAngle = function(out_axis, q) {
-	    var rad = Math.acos(q[3]) * 2.0;
-	    var s = Math.sin(rad / 2.0);
-	    if (s != 0.0) {
-	        out_axis[0] = q[0] / s;
-	        out_axis[1] = q[1] / s;
-	        out_axis[2] = q[2] / s;
-	    } else {
-	        // If s is zero, return any axis (no rotation - axis does not matter)
-	        out_axis[0] = 1;
-	        out_axis[1] = 0;
-	        out_axis[2] = 0;
-	    }
-	    return rad;
-	};
-	
-	/**
-	 * Adds two quat's
-	 *
-	 * @param {quat} out the receiving quaternion
-	 * @param {quat} a the first operand
-	 * @param {quat} b the second operand
-	 * @returns {quat} out
-	 * @function
-	 */
-	quat.add = vec4.add;
-	
-	/**
-	 * Multiplies two quat's
-	 *
-	 * @param {quat} out the receiving quaternion
-	 * @param {quat} a the first operand
-	 * @param {quat} b the second operand
-	 * @returns {quat} out
-	 */
-	quat.multiply = function(out, a, b) {
-	    var ax = a[0], ay = a[1], az = a[2], aw = a[3],
-	        bx = b[0], by = b[1], bz = b[2], bw = b[3];
-	
-	    out[0] = ax * bw + aw * bx + ay * bz - az * by;
-	    out[1] = ay * bw + aw * by + az * bx - ax * bz;
-	    out[2] = az * bw + aw * bz + ax * by - ay * bx;
-	    out[3] = aw * bw - ax * bx - ay * by - az * bz;
-	    return out;
-	};
-	
-	/**
-	 * Alias for {@link quat.multiply}
-	 * @function
-	 */
-	quat.mul = quat.multiply;
-	
-	/**
-	 * Scales a quat by a scalar number
-	 *
-	 * @param {quat} out the receiving vector
-	 * @param {quat} a the vector to scale
-	 * @param {Number} b amount to scale the vector by
-	 * @returns {quat} out
-	 * @function
-	 */
-	quat.scale = vec4.scale;
-	
-	/**
-	 * Rotates a quaternion by the given angle about the X axis
-	 *
-	 * @param {quat} out quat receiving operation result
-	 * @param {quat} a quat to rotate
-	 * @param {number} rad angle (in radians) to rotate
-	 * @returns {quat} out
-	 */
-	quat.rotateX = function (out, a, rad) {
-	    rad *= 0.5; 
-	
-	    var ax = a[0], ay = a[1], az = a[2], aw = a[3],
-	        bx = Math.sin(rad), bw = Math.cos(rad);
-	
-	    out[0] = ax * bw + aw * bx;
-	    out[1] = ay * bw + az * bx;
-	    out[2] = az * bw - ay * bx;
-	    out[3] = aw * bw - ax * bx;
-	    return out;
-	};
-	
-	/**
-	 * Rotates a quaternion by the given angle about the Y axis
-	 *
-	 * @param {quat} out quat receiving operation result
-	 * @param {quat} a quat to rotate
-	 * @param {number} rad angle (in radians) to rotate
-	 * @returns {quat} out
-	 */
-	quat.rotateY = function (out, a, rad) {
-	    rad *= 0.5; 
-	
-	    var ax = a[0], ay = a[1], az = a[2], aw = a[3],
-	        by = Math.sin(rad), bw = Math.cos(rad);
-	
-	    out[0] = ax * bw - az * by;
-	    out[1] = ay * bw + aw * by;
-	    out[2] = az * bw + ax * by;
-	    out[3] = aw * bw - ay * by;
-	    return out;
-	};
-	
-	/**
-	 * Rotates a quaternion by the given angle about the Z axis
-	 *
-	 * @param {quat} out quat receiving operation result
-	 * @param {quat} a quat to rotate
-	 * @param {number} rad angle (in radians) to rotate
-	 * @returns {quat} out
-	 */
-	quat.rotateZ = function (out, a, rad) {
-	    rad *= 0.5; 
-	
-	    var ax = a[0], ay = a[1], az = a[2], aw = a[3],
-	        bz = Math.sin(rad), bw = Math.cos(rad);
-	
-	    out[0] = ax * bw + ay * bz;
-	    out[1] = ay * bw - ax * bz;
-	    out[2] = az * bw + aw * bz;
-	    out[3] = aw * bw - az * bz;
-	    return out;
-	};
-	
-	/**
-	 * Calculates the W component of a quat from the X, Y, and Z components.
-	 * Assumes that quaternion is 1 unit in length.
-	 * Any existing W component will be ignored.
-	 *
-	 * @param {quat} out the receiving quaternion
-	 * @param {quat} a quat to calculate W component of
-	 * @returns {quat} out
-	 */
-	quat.calculateW = function (out, a) {
-	    var x = a[0], y = a[1], z = a[2];
-	
-	    out[0] = x;
-	    out[1] = y;
-	    out[2] = z;
-	    out[3] = Math.sqrt(Math.abs(1.0 - x * x - y * y - z * z));
-	    return out;
-	};
-	
-	/**
-	 * Calculates the dot product of two quat's
-	 *
-	 * @param {quat} a the first operand
-	 * @param {quat} b the second operand
-	 * @returns {Number} dot product of a and b
-	 * @function
-	 */
-	quat.dot = vec4.dot;
-	
-	/**
-	 * Performs a linear interpolation between two quat's
-	 *
-	 * @param {quat} out the receiving quaternion
-	 * @param {quat} a the first operand
-	 * @param {quat} b the second operand
-	 * @param {Number} t interpolation amount between the two inputs
-	 * @returns {quat} out
-	 * @function
-	 */
-	quat.lerp = vec4.lerp;
-	
-	/**
-	 * Performs a spherical linear interpolation between two quat
-	 *
-	 * @param {quat} out the receiving quaternion
-	 * @param {quat} a the first operand
-	 * @param {quat} b the second operand
-	 * @param {Number} t interpolation amount between the two inputs
-	 * @returns {quat} out
-	 */
-	quat.slerp = function (out, a, b, t) {
-	    // benchmarks:
-	    //    http://jsperf.com/quaternion-slerp-implementations
-	
-	    var ax = a[0], ay = a[1], az = a[2], aw = a[3],
-	        bx = b[0], by = b[1], bz = b[2], bw = b[3];
-	
-	    var        omega, cosom, sinom, scale0, scale1;
-	
-	    // calc cosine
-	    cosom = ax * bx + ay * by + az * bz + aw * bw;
-	    // adjust signs (if necessary)
-	    if ( cosom < 0.0 ) {
-	        cosom = -cosom;
-	        bx = - bx;
-	        by = - by;
-	        bz = - bz;
-	        bw = - bw;
-	    }
-	    // calculate coefficients
-	    if ( (1.0 - cosom) > 0.000001 ) {
-	        // standard case (slerp)
-	        omega  = Math.acos(cosom);
-	        sinom  = Math.sin(omega);
-	        scale0 = Math.sin((1.0 - t) * omega) / sinom;
-	        scale1 = Math.sin(t * omega) / sinom;
-	    } else {        
-	        // "from" and "to" quaternions are very close 
-	        //  ... so we can do a linear interpolation
-	        scale0 = 1.0 - t;
-	        scale1 = t;
-	    }
-	    // calculate final values
-	    out[0] = scale0 * ax + scale1 * bx;
-	    out[1] = scale0 * ay + scale1 * by;
-	    out[2] = scale0 * az + scale1 * bz;
-	    out[3] = scale0 * aw + scale1 * bw;
-	    
-	    return out;
-	};
-	
-	/**
-	 * Performs a spherical linear interpolation with two control points
-	 *
-	 * @param {quat} out the receiving quaternion
-	 * @param {quat} a the first operand
-	 * @param {quat} b the second operand
-	 * @param {quat} c the third operand
-	 * @param {quat} d the fourth operand
-	 * @param {Number} t interpolation amount
-	 * @returns {quat} out
-	 */
-	quat.sqlerp = (function () {
-	  var temp1 = quat.create();
-	  var temp2 = quat.create();
-	  
-	  return function (out, a, b, c, d, t) {
-	    quat.slerp(temp1, a, d, t);
-	    quat.slerp(temp2, b, c, t);
-	    quat.slerp(out, temp1, temp2, 2 * t * (1 - t));
-	    
-	    return out;
-	  };
-	}());
-	
-	/**
-	 * Calculates the inverse of a quat
-	 *
-	 * @param {quat} out the receiving quaternion
-	 * @param {quat} a quat to calculate inverse of
-	 * @returns {quat} out
-	 */
-	quat.invert = function(out, a) {
-	    var a0 = a[0], a1 = a[1], a2 = a[2], a3 = a[3],
-	        dot = a0*a0 + a1*a1 + a2*a2 + a3*a3,
-	        invDot = dot ? 1.0/dot : 0;
-	    
-	    // TODO: Would be faster to return [0,0,0,0] immediately if dot == 0
-	
-	    out[0] = -a0*invDot;
-	    out[1] = -a1*invDot;
-	    out[2] = -a2*invDot;
-	    out[3] = a3*invDot;
-	    return out;
-	};
-	
-	/**
-	 * Calculates the conjugate of a quat
-	 * If the quaternion is normalized, this function is faster than quat.inverse and produces the same result.
-	 *
-	 * @param {quat} out the receiving quaternion
-	 * @param {quat} a quat to calculate conjugate of
-	 * @returns {quat} out
-	 */
-	quat.conjugate = function (out, a) {
-	    out[0] = -a[0];
-	    out[1] = -a[1];
-	    out[2] = -a[2];
-	    out[3] = a[3];
-	    return out;
-	};
-	
-	/**
-	 * Calculates the length of a quat
-	 *
-	 * @param {quat} a vector to calculate length of
-	 * @returns {Number} length of a
-	 * @function
-	 */
-	quat.length = vec4.length;
-	
-	/**
-	 * Alias for {@link quat.length}
-	 * @function
-	 */
-	quat.len = quat.length;
-	
-	/**
-	 * Calculates the squared length of a quat
-	 *
-	 * @param {quat} a vector to calculate squared length of
-	 * @returns {Number} squared length of a
-	 * @function
-	 */
-	quat.squaredLength = vec4.squaredLength;
-	
-	/**
-	 * Alias for {@link quat.squaredLength}
-	 * @function
-	 */
-	quat.sqrLen = quat.squaredLength;
-	
-	/**
-	 * Normalize a quat
-	 *
-	 * @param {quat} out the receiving quaternion
-	 * @param {quat} a quaternion to normalize
-	 * @returns {quat} out
-	 * @function
-	 */
-	quat.normalize = vec4.normalize;
-	
-	/**
-	 * Creates a quaternion from the given 3x3 rotation matrix.
-	 *
-	 * NOTE: The resultant quaternion is not normalized, so you should be sure
-	 * to renormalize the quaternion yourself where necessary.
-	 *
-	 * @param {quat} out the receiving quaternion
-	 * @param {mat3} m rotation matrix
-	 * @returns {quat} out
-	 * @function
-	 */
-	quat.fromMat3 = function(out, m) {
-	    // Algorithm in Ken Shoemake's article in 1987 SIGGRAPH course notes
-	    // article "Quaternion Calculus and Fast Animation".
-	    var fTrace = m[0] + m[4] + m[8];
-	    var fRoot;
-	
-	    if ( fTrace > 0.0 ) {
-	        // |w| > 1/2, may as well choose w > 1/2
-	        fRoot = Math.sqrt(fTrace + 1.0);  // 2w
-	        out[3] = 0.5 * fRoot;
-	        fRoot = 0.5/fRoot;  // 1/(4w)
-	        out[0] = (m[5]-m[7])*fRoot;
-	        out[1] = (m[6]-m[2])*fRoot;
-	        out[2] = (m[1]-m[3])*fRoot;
-	    } else {
-	        // |w| <= 1/2
-	        var i = 0;
-	        if ( m[4] > m[0] )
-	          i = 1;
-	        if ( m[8] > m[i*3+i] )
-	          i = 2;
-	        var j = (i+1)%3;
-	        var k = (i+2)%3;
-	        
-	        fRoot = Math.sqrt(m[i*3+i]-m[j*3+j]-m[k*3+k] + 1.0);
-	        out[i] = 0.5 * fRoot;
-	        fRoot = 0.5 / fRoot;
-	        out[3] = (m[j*3+k] - m[k*3+j]) * fRoot;
-	        out[j] = (m[j*3+i] + m[i*3+j]) * fRoot;
-	        out[k] = (m[k*3+i] + m[i*3+k]) * fRoot;
-	    }
-	    
-	    return out;
-	};
-	
-	/**
-	 * Returns a string representation of a quatenion
-	 *
-	 * @param {quat} vec vector to represent as a string
-	 * @returns {String} string representation of the vector
-	 */
-	quat.str = function (a) {
-	    return 'quat(' + a[0] + ', ' + a[1] + ', ' + a[2] + ', ' + a[3] + ')';
-	};
-	
-	/**
-	 * Returns whether or not the quaternions have exactly the same elements in the same position (when compared with ===)
-	 *
-	 * @param {quat} a The first quaternion.
-	 * @param {quat} b The second quaternion.
-	 * @returns {Boolean} True if the vectors are equal, false otherwise.
-	 */
-	quat.exactEquals = vec4.exactEquals;
-	
-	/**
-	 * Returns whether or not the quaternions have approximately the same elements in the same position.
-	 *
-	 * @param {quat} a The first vector.
-	 * @param {quat} b The second vector.
-	 * @returns {Boolean} True if the vectors are equal, false otherwise.
-	 */
-	quat.equals = vec4.equals;
-	
-	module.exports = quat;
-
-
-/***/ },
-/* 11 */
-/***/ function(module, exports, __webpack_require__) {
-
-	/* Copyright (c) 2015, Brandon Jones, Colin MacKenzie IV.
-	
-	Permission is hereby granted, free of charge, to any person obtaining a copy
-	of this software and associated documentation files (the "Software"), to deal
-	in the Software without restriction, including without limitation the rights
-	to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-	copies of the Software, and to permit persons to whom the Software is
-	furnished to do so, subject to the following conditions:
-	
-	The above copyright notice and this permission notice shall be included in
-	all copies or substantial portions of the Software.
-	
-	THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-	IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-	FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-	AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-	LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-	OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
-	THE SOFTWARE. */
-	
-	var glMatrix = __webpack_require__(5);
-	
-	/**
-	 * @class 3 Dimensional Vector
-	 * @name vec3
-	 */
-	var vec3 = {};
-	
-	/**
-	 * Creates a new, empty vec3
-	 *
-	 * @returns {vec3} a new 3D vector
-	 */
-	vec3.create = function() {
-	    var out = new glMatrix.ARRAY_TYPE(3);
-	    out[0] = 0;
-	    out[1] = 0;
-	    out[2] = 0;
-	    return out;
-	};
-	
-	/**
-	 * Creates a new vec3 initialized with values from an existing vector
-	 *
-	 * @param {vec3} a vector to clone
-	 * @returns {vec3} a new 3D vector
-	 */
-	vec3.clone = function(a) {
-	    var out = new glMatrix.ARRAY_TYPE(3);
-	    out[0] = a[0];
-	    out[1] = a[1];
-	    out[2] = a[2];
-	    return out;
-	};
-	
-	/**
-	 * Creates a new vec3 initialized with the given values
-	 *
-	 * @param {Number} x X component
-	 * @param {Number} y Y component
-	 * @param {Number} z Z component
-	 * @returns {vec3} a new 3D vector
-	 */
-	vec3.fromValues = function(x, y, z) {
-	    var out = new glMatrix.ARRAY_TYPE(3);
-	    out[0] = x;
-	    out[1] = y;
-	    out[2] = z;
-	    return out;
-	};
-	
-	/**
-	 * Copy the values from one vec3 to another
-	 *
-	 * @param {vec3} out the receiving vector
-	 * @param {vec3} a the source vector
-	 * @returns {vec3} out
-	 */
-	vec3.copy = function(out, a) {
-	    out[0] = a[0];
-	    out[1] = a[1];
-	    out[2] = a[2];
-	    return out;
-	};
-	
-	/**
-	 * Set the components of a vec3 to the given values
-	 *
-	 * @param {vec3} out the receiving vector
-	 * @param {Number} x X component
-	 * @param {Number} y Y component
-	 * @param {Number} z Z component
-	 * @returns {vec3} out
-	 */
-	vec3.set = function(out, x, y, z) {
-	    out[0] = x;
-	    out[1] = y;
-	    out[2] = z;
-	    return out;
-	};
-	
-	/**
-	 * Adds two vec3's
-	 *
-	 * @param {vec3} out the receiving vector
-	 * @param {vec3} a the first operand
-	 * @param {vec3} b the second operand
-	 * @returns {vec3} out
-	 */
-	vec3.add = function(out, a, b) {
-	    out[0] = a[0] + b[0];
-	    out[1] = a[1] + b[1];
-	    out[2] = a[2] + b[2];
-	    return out;
-	};
-	
-	/**
-	 * Subtracts vector b from vector a
-	 *
-	 * @param {vec3} out the receiving vector
-	 * @param {vec3} a the first operand
-	 * @param {vec3} b the second operand
-	 * @returns {vec3} out
-	 */
-	vec3.subtract = function(out, a, b) {
-	    out[0] = a[0] - b[0];
-	    out[1] = a[1] - b[1];
-	    out[2] = a[2] - b[2];
-	    return out;
-	};
-	
-	/**
-	 * Alias for {@link vec3.subtract}
-	 * @function
-	 */
-	vec3.sub = vec3.subtract;
-	
-	/**
-	 * Multiplies two vec3's
-	 *
-	 * @param {vec3} out the receiving vector
-	 * @param {vec3} a the first operand
-	 * @param {vec3} b the second operand
-	 * @returns {vec3} out
-	 */
-	vec3.multiply = function(out, a, b) {
-	    out[0] = a[0] * b[0];
-	    out[1] = a[1] * b[1];
-	    out[2] = a[2] * b[2];
-	    return out;
-	};
-	
-	/**
-	 * Alias for {@link vec3.multiply}
-	 * @function
-	 */
-	vec3.mul = vec3.multiply;
-	
-	/**
-	 * Divides two vec3's
-	 *
-	 * @param {vec3} out the receiving vector
-	 * @param {vec3} a the first operand
-	 * @param {vec3} b the second operand
-	 * @returns {vec3} out
-	 */
-	vec3.divide = function(out, a, b) {
-	    out[0] = a[0] / b[0];
-	    out[1] = a[1] / b[1];
-	    out[2] = a[2] / b[2];
-	    return out;
-	};
-	
-	/**
-	 * Alias for {@link vec3.divide}
-	 * @function
-	 */
-	vec3.div = vec3.divide;
-	
-	/**
-	 * Math.ceil the components of a vec3
-	 *
-	 * @param {vec3} out the receiving vector
-	 * @param {vec3} a vector to ceil
-	 * @returns {vec3} out
-	 */
-	vec3.ceil = function (out, a) {
-	    out[0] = Math.ceil(a[0]);
-	    out[1] = Math.ceil(a[1]);
-	    out[2] = Math.ceil(a[2]);
-	    return out;
-	};
-	
-	/**
-	 * Math.floor the components of a vec3
-	 *
-	 * @param {vec3} out the receiving vector
-	 * @param {vec3} a vector to floor
-	 * @returns {vec3} out
-	 */
-	vec3.floor = function (out, a) {
-	    out[0] = Math.floor(a[0]);
-	    out[1] = Math.floor(a[1]);
-	    out[2] = Math.floor(a[2]);
-	    return out;
-	};
-	
-	/**
-	 * Returns the minimum of two vec3's
-	 *
-	 * @param {vec3} out the receiving vector
-	 * @param {vec3} a the first operand
-	 * @param {vec3} b the second operand
-	 * @returns {vec3} out
-	 */
-	vec3.min = function(out, a, b) {
-	    out[0] = Math.min(a[0], b[0]);
-	    out[1] = Math.min(a[1], b[1]);
-	    out[2] = Math.min(a[2], b[2]);
-	    return out;
-	};
-	
-	/**
-	 * Returns the maximum of two vec3's
-	 *
-	 * @param {vec3} out the receiving vector
-	 * @param {vec3} a the first operand
-	 * @param {vec3} b the second operand
-	 * @returns {vec3} out
-	 */
-	vec3.max = function(out, a, b) {
-	    out[0] = Math.max(a[0], b[0]);
-	    out[1] = Math.max(a[1], b[1]);
-	    out[2] = Math.max(a[2], b[2]);
-	    return out;
-	};
-	
-	/**
-	 * Math.round the components of a vec3
-	 *
-	 * @param {vec3} out the receiving vector
-	 * @param {vec3} a vector to round
-	 * @returns {vec3} out
-	 */
-	vec3.round = function (out, a) {
-	    out[0] = Math.round(a[0]);
-	    out[1] = Math.round(a[1]);
-	    out[2] = Math.round(a[2]);
-	    return out;
-	};
-	
-	/**
-	 * Scales a vec3 by a scalar number
-	 *
-	 * @param {vec3} out the receiving vector
-	 * @param {vec3} a the vector to scale
-	 * @param {Number} b amount to scale the vector by
-	 * @returns {vec3} out
-	 */
-	vec3.scale = function(out, a, b) {
-	    out[0] = a[0] * b;
-	    out[1] = a[1] * b;
-	    out[2] = a[2] * b;
-	    return out;
-	};
-	
-	/**
-	 * Adds two vec3's after scaling the second operand by a scalar value
-	 *
-	 * @param {vec3} out the receiving vector
-	 * @param {vec3} a the first operand
-	 * @param {vec3} b the second operand
-	 * @param {Number} scale the amount to scale b by before adding
-	 * @returns {vec3} out
-	 */
-	vec3.scaleAndAdd = function(out, a, b, scale) {
-	    out[0] = a[0] + (b[0] * scale);
-	    out[1] = a[1] + (b[1] * scale);
-	    out[2] = a[2] + (b[2] * scale);
-	    return out;
-	};
-	
-	/**
-	 * Calculates the euclidian distance between two vec3's
-	 *
-	 * @param {vec3} a the first operand
-	 * @param {vec3} b the second operand
-	 * @returns {Number} distance between a and b
-	 */
-	vec3.distance = function(a, b) {
-	    var x = b[0] - a[0],
-	        y = b[1] - a[1],
-	        z = b[2] - a[2];
-	    return Math.sqrt(x*x + y*y + z*z);
-	};
-	
-	/**
-	 * Alias for {@link vec3.distance}
-	 * @function
-	 */
-	vec3.dist = vec3.distance;
-	
-	/**
-	 * Calculates the squared euclidian distance between two vec3's
-	 *
-	 * @param {vec3} a the first operand
-	 * @param {vec3} b the second operand
-	 * @returns {Number} squared distance between a and b
-	 */
-	vec3.squaredDistance = function(a, b) {
-	    var x = b[0] - a[0],
-	        y = b[1] - a[1],
-	        z = b[2] - a[2];
-	    return x*x + y*y + z*z;
-	};
-	
-	/**
-	 * Alias for {@link vec3.squaredDistance}
-	 * @function
-	 */
-	vec3.sqrDist = vec3.squaredDistance;
-	
-	/**
-	 * Calculates the length of a vec3
-	 *
-	 * @param {vec3} a vector to calculate length of
-	 * @returns {Number} length of a
-	 */
-	vec3.length = function (a) {
-	    var x = a[0],
-	        y = a[1],
-	        z = a[2];
-	    return Math.sqrt(x*x + y*y + z*z);
-	};
-	
-	/**
-	 * Alias for {@link vec3.length}
-	 * @function
-	 */
-	vec3.len = vec3.length;
-	
-	/**
-	 * Calculates the squared length of a vec3
-	 *
-	 * @param {vec3} a vector to calculate squared length of
-	 * @returns {Number} squared length of a
-	 */
-	vec3.squaredLength = function (a) {
-	    var x = a[0],
-	        y = a[1],
-	        z = a[2];
-	    return x*x + y*y + z*z;
-	};
-	
-	/**
-	 * Alias for {@link vec3.squaredLength}
-	 * @function
-	 */
-	vec3.sqrLen = vec3.squaredLength;
-	
-	/**
-	 * Negates the components of a vec3
-	 *
-	 * @param {vec3} out the receiving vector
-	 * @param {vec3} a vector to negate
-	 * @returns {vec3} out
-	 */
-	vec3.negate = function(out, a) {
-	    out[0] = -a[0];
-	    out[1] = -a[1];
-	    out[2] = -a[2];
-	    return out;
-	};
-	
-	/**
-	 * Returns the inverse of the components of a vec3
-	 *
-	 * @param {vec3} out the receiving vector
-	 * @param {vec3} a vector to invert
-	 * @returns {vec3} out
-	 */
-	vec3.inverse = function(out, a) {
-	  out[0] = 1.0 / a[0];
-	  out[1] = 1.0 / a[1];
-	  out[2] = 1.0 / a[2];
-	  return out;
-	};
-	
-	/**
-	 * Normalize a vec3
-	 *
-	 * @param {vec3} out the receiving vector
-	 * @param {vec3} a vector to normalize
-	 * @returns {vec3} out
-	 */
-	vec3.normalize = function(out, a) {
-	    var x = a[0],
-	        y = a[1],
-	        z = a[2];
-	    var len = x*x + y*y + z*z;
-	    if (len > 0) {
-	        //TODO: evaluate use of glm_invsqrt here?
-	        len = 1 / Math.sqrt(len);
-	        out[0] = a[0] * len;
-	        out[1] = a[1] * len;
-	        out[2] = a[2] * len;
-	    }
-	    return out;
-	};
-	
-	/**
-	 * Calculates the dot product of two vec3's
-	 *
-	 * @param {vec3} a the first operand
-	 * @param {vec3} b the second operand
-	 * @returns {Number} dot product of a and b
-	 */
-	vec3.dot = function (a, b) {
-	    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-	};
-	
-	/**
-	 * Computes the cross product of two vec3's
-	 *
-	 * @param {vec3} out the receiving vector
-	 * @param {vec3} a the first operand
-	 * @param {vec3} b the second operand
-	 * @returns {vec3} out
-	 */
-	vec3.cross = function(out, a, b) {
-	    var ax = a[0], ay = a[1], az = a[2],
-	        bx = b[0], by = b[1], bz = b[2];
-	
-	    out[0] = ay * bz - az * by;
-	    out[1] = az * bx - ax * bz;
-	    out[2] = ax * by - ay * bx;
-	    return out;
-	};
-	
-	/**
-	 * Performs a linear interpolation between two vec3's
-	 *
-	 * @param {vec3} out the receiving vector
-	 * @param {vec3} a the first operand
-	 * @param {vec3} b the second operand
-	 * @param {Number} t interpolation amount between the two inputs
-	 * @returns {vec3} out
-	 */
-	vec3.lerp = function (out, a, b, t) {
-	    var ax = a[0],
-	        ay = a[1],
-	        az = a[2];
-	    out[0] = ax + t * (b[0] - ax);
-	    out[1] = ay + t * (b[1] - ay);
-	    out[2] = az + t * (b[2] - az);
-	    return out;
-	};
-	
-	/**
-	 * Performs a hermite interpolation with two control points
-	 *
-	 * @param {vec3} out the receiving vector
-	 * @param {vec3} a the first operand
-	 * @param {vec3} b the second operand
-	 * @param {vec3} c the third operand
-	 * @param {vec3} d the fourth operand
-	 * @param {Number} t interpolation amount between the two inputs
-	 * @returns {vec3} out
-	 */
-	vec3.hermite = function (out, a, b, c, d, t) {
-	  var factorTimes2 = t * t,
-	      factor1 = factorTimes2 * (2 * t - 3) + 1,
-	      factor2 = factorTimes2 * (t - 2) + t,
-	      factor3 = factorTimes2 * (t - 1),
-	      factor4 = factorTimes2 * (3 - 2 * t);
-	  
-	  out[0] = a[0] * factor1 + b[0] * factor2 + c[0] * factor3 + d[0] * factor4;
-	  out[1] = a[1] * factor1 + b[1] * factor2 + c[1] * factor3 + d[1] * factor4;
-	  out[2] = a[2] * factor1 + b[2] * factor2 + c[2] * factor3 + d[2] * factor4;
-	  
-	  return out;
-	};
-	
-	/**
-	 * Performs a bezier interpolation with two control points
-	 *
-	 * @param {vec3} out the receiving vector
-	 * @param {vec3} a the first operand
-	 * @param {vec3} b the second operand
-	 * @param {vec3} c the third operand
-	 * @param {vec3} d the fourth operand
-	 * @param {Number} t interpolation amount between the two inputs
-	 * @returns {vec3} out
-	 */
-	vec3.bezier = function (out, a, b, c, d, t) {
-	  var inverseFactor = 1 - t,
-	      inverseFactorTimesTwo = inverseFactor * inverseFactor,
-	      factorTimes2 = t * t,
-	      factor1 = inverseFactorTimesTwo * inverseFactor,
-	      factor2 = 3 * t * inverseFactorTimesTwo,
-	      factor3 = 3 * factorTimes2 * inverseFactor,
-	      factor4 = factorTimes2 * t;
-	  
-	  out[0] = a[0] * factor1 + b[0] * factor2 + c[0] * factor3 + d[0] * factor4;
-	  out[1] = a[1] * factor1 + b[1] * factor2 + c[1] * factor3 + d[1] * factor4;
-	  out[2] = a[2] * factor1 + b[2] * factor2 + c[2] * factor3 + d[2] * factor4;
-	  
-	  return out;
-	};
-	
-	/**
-	 * Generates a random vector with the given scale
-	 *
-	 * @param {vec3} out the receiving vector
-	 * @param {Number} [scale] Length of the resulting vector. If ommitted, a unit vector will be returned
-	 * @returns {vec3} out
-	 */
-	vec3.random = function (out, scale) {
-	    scale = scale || 1.0;
-	
-	    var r = glMatrix.RANDOM() * 2.0 * Math.PI;
-	    var z = (glMatrix.RANDOM() * 2.0) - 1.0;
-	    var zScale = Math.sqrt(1.0-z*z) * scale;
-	
-	    out[0] = Math.cos(r) * zScale;
-	    out[1] = Math.sin(r) * zScale;
-	    out[2] = z * scale;
-	    return out;
-	};
-	
-	/**
-	 * Transforms the vec3 with a mat4.
-	 * 4th vector component is implicitly '1'
-	 *
-	 * @param {vec3} out the receiving vector
-	 * @param {vec3} a the vector to transform
-	 * @param {mat4} m matrix to transform with
-	 * @returns {vec3} out
-	 */
-	vec3.transformMat4 = function(out, a, m) {
-	    var x = a[0], y = a[1], z = a[2],
-	        w = m[3] * x + m[7] * y + m[11] * z + m[15];
-	    w = w || 1.0;
-	    out[0] = (m[0] * x + m[4] * y + m[8] * z + m[12]) / w;
-	    out[1] = (m[1] * x + m[5] * y + m[9] * z + m[13]) / w;
-	    out[2] = (m[2] * x + m[6] * y + m[10] * z + m[14]) / w;
-	    return out;
-	};
-	
-	/**
-	 * Transforms the vec3 with a mat3.
-	 *
-	 * @param {vec3} out the receiving vector
-	 * @param {vec3} a the vector to transform
-	 * @param {mat4} m the 3x3 matrix to transform with
-	 * @returns {vec3} out
-	 */
-	vec3.transformMat3 = function(out, a, m) {
-	    var x = a[0], y = a[1], z = a[2];
-	    out[0] = x * m[0] + y * m[3] + z * m[6];
-	    out[1] = x * m[1] + y * m[4] + z * m[7];
-	    out[2] = x * m[2] + y * m[5] + z * m[8];
-	    return out;
-	};
-	
-	/**
-	 * Transforms the vec3 with a quat
-	 *
-	 * @param {vec3} out the receiving vector
-	 * @param {vec3} a the vector to transform
-	 * @param {quat} q quaternion to transform with
-	 * @returns {vec3} out
-	 */
-	vec3.transformQuat = function(out, a, q) {
-	    // benchmarks: http://jsperf.com/quaternion-transform-vec3-implementations
-	
-	    var x = a[0], y = a[1], z = a[2],
-	        qx = q[0], qy = q[1], qz = q[2], qw = q[3],
-	
-	        // calculate quat * vec
-	        ix = qw * x + qy * z - qz * y,
-	        iy = qw * y + qz * x - qx * z,
-	        iz = qw * z + qx * y - qy * x,
-	        iw = -qx * x - qy * y - qz * z;
-	
-	    // calculate result * inverse quat
-	    out[0] = ix * qw + iw * -qx + iy * -qz - iz * -qy;
-	    out[1] = iy * qw + iw * -qy + iz * -qx - ix * -qz;
-	    out[2] = iz * qw + iw * -qz + ix * -qy - iy * -qx;
-	    return out;
-	};
-	
-	/**
-	 * Rotate a 3D vector around the x-axis
-	 * @param {vec3} out The receiving vec3
-	 * @param {vec3} a The vec3 point to rotate
-	 * @param {vec3} b The origin of the rotation
-	 * @param {Number} c The angle of rotation
-	 * @returns {vec3} out
-	 */
-	vec3.rotateX = function(out, a, b, c){
-	   var p = [], r=[];
-		  //Translate point to the origin
-		  p[0] = a[0] - b[0];
-		  p[1] = a[1] - b[1];
-	  	p[2] = a[2] - b[2];
-	
-		  //perform rotation
-		  r[0] = p[0];
-		  r[1] = p[1]*Math.cos(c) - p[2]*Math.sin(c);
-		  r[2] = p[1]*Math.sin(c) + p[2]*Math.cos(c);
-	
-		  //translate to correct position
-		  out[0] = r[0] + b[0];
-		  out[1] = r[1] + b[1];
-		  out[2] = r[2] + b[2];
-	
-	  	return out;
-	};
-	
-	/**
-	 * Rotate a 3D vector around the y-axis
-	 * @param {vec3} out The receiving vec3
-	 * @param {vec3} a The vec3 point to rotate
-	 * @param {vec3} b The origin of the rotation
-	 * @param {Number} c The angle of rotation
-	 * @returns {vec3} out
-	 */
-	vec3.rotateY = function(out, a, b, c){
-	  	var p = [], r=[];
-	  	//Translate point to the origin
-	  	p[0] = a[0] - b[0];
-	  	p[1] = a[1] - b[1];
-	  	p[2] = a[2] - b[2];
-	  
-	  	//perform rotation
-	  	r[0] = p[2]*Math.sin(c) + p[0]*Math.cos(c);
-	  	r[1] = p[1];
-	  	r[2] = p[2]*Math.cos(c) - p[0]*Math.sin(c);
-	  
-	  	//translate to correct position
-	  	out[0] = r[0] + b[0];
-	  	out[1] = r[1] + b[1];
-	  	out[2] = r[2] + b[2];
-	  
-	  	return out;
-	};
-	
-	/**
-	 * Rotate a 3D vector around the z-axis
-	 * @param {vec3} out The receiving vec3
-	 * @param {vec3} a The vec3 point to rotate
-	 * @param {vec3} b The origin of the rotation
-	 * @param {Number} c The angle of rotation
-	 * @returns {vec3} out
-	 */
-	vec3.rotateZ = function(out, a, b, c){
-	  	var p = [], r=[];
-	  	//Translate point to the origin
-	  	p[0] = a[0] - b[0];
-	  	p[1] = a[1] - b[1];
-	  	p[2] = a[2] - b[2];
-	  
-	  	//perform rotation
-	  	r[0] = p[0]*Math.cos(c) - p[1]*Math.sin(c);
-	  	r[1] = p[0]*Math.sin(c) + p[1]*Math.cos(c);
-	  	r[2] = p[2];
-	  
-	  	//translate to correct position
-	  	out[0] = r[0] + b[0];
-	  	out[1] = r[1] + b[1];
-	  	out[2] = r[2] + b[2];
-	  
-	  	return out;
-	};
-	
-	/**
-	 * Perform some operation over an array of vec3s.
-	 *
-	 * @param {Array} a the array of vectors to iterate over
-	 * @param {Number} stride Number of elements between the start of each vec3. If 0 assumes tightly packed
-	 * @param {Number} offset Number of elements to skip at the beginning of the array
-	 * @param {Number} count Number of vec3s to iterate over. If 0 iterates over entire array
-	 * @param {Function} fn Function to call for each vector in the array
-	 * @param {Object} [arg] additional argument to pass to fn
-	 * @returns {Array} a
-	 * @function
-	 */
-	vec3.forEach = (function() {
-	    var vec = vec3.create();
-	
-	    return function(a, stride, offset, count, fn, arg) {
-	        var i, l;
-	        if(!stride) {
-	            stride = 3;
-	        }
-	
-	        if(!offset) {
-	            offset = 0;
-	        }
-	        
-	        if(count) {
-	            l = Math.min((count * stride) + offset, a.length);
-	        } else {
-	            l = a.length;
-	        }
-	
-	        for(i = offset; i < l; i += stride) {
-	            vec[0] = a[i]; vec[1] = a[i+1]; vec[2] = a[i+2];
-	            fn(vec, vec, arg);
-	            a[i] = vec[0]; a[i+1] = vec[1]; a[i+2] = vec[2];
-	        }
-	        
-	        return a;
-	    };
-	})();
-	
-	/**
-	 * Get the angle between two 3D vectors
-	 * @param {vec3} a The first operand
-	 * @param {vec3} b The second operand
-	 * @returns {Number} The angle in radians
-	 */
-	vec3.angle = function(a, b) {
-	   
-	    var tempA = vec3.fromValues(a[0], a[1], a[2]);
-	    var tempB = vec3.fromValues(b[0], b[1], b[2]);
-	 
-	    vec3.normalize(tempA, tempA);
-	    vec3.normalize(tempB, tempB);
-	 
-	    var cosine = vec3.dot(tempA, tempB);
-	
-	    if(cosine > 1.0){
-	        return 0;
-	    } else {
-	        return Math.acos(cosine);
-	    }     
-	};
-	
-	/**
-	 * Returns a string representation of a vector
-	 *
-	 * @param {vec3} vec vector to represent as a string
-	 * @returns {String} string representation of the vector
-	 */
-	vec3.str = function (a) {
-	    return 'vec3(' + a[0] + ', ' + a[1] + ', ' + a[2] + ')';
-	};
-	
-	/**
-	 * Returns whether or not the vectors have exactly the same elements in the same position (when compared with ===)
-	 *
-	 * @param {vec3} a The first vector.
-	 * @param {vec3} b The second vector.
-	 * @returns {Boolean} True if the vectors are equal, false otherwise.
-	 */
-	vec3.exactEquals = function (a, b) {
-	    return a[0] === b[0] && a[1] === b[1] && a[2] === b[2];
-	};
-	
-	/**
-	 * Returns whether or not the vectors have approximately the same elements in the same position.
-	 *
-	 * @param {vec3} a The first vector.
-	 * @param {vec3} b The second vector.
-	 * @returns {Boolean} True if the vectors are equal, false otherwise.
-	 */
-	vec3.equals = function (a, b) {
-	    var a0 = a[0], a1 = a[1], a2 = a[2];
-	    var b0 = b[0], b1 = b[1], b2 = b[2];
-	    return (Math.abs(a0 - b0) <= glMatrix.EPSILON*Math.max(1.0, Math.abs(a0), Math.abs(b0)) &&
-	            Math.abs(a1 - b1) <= glMatrix.EPSILON*Math.max(1.0, Math.abs(a1), Math.abs(b1)) &&
-	            Math.abs(a2 - b2) <= glMatrix.EPSILON*Math.max(1.0, Math.abs(a2), Math.abs(b2)));
-	};
-	
-	module.exports = vec3;
-
-
-/***/ },
-/* 12 */
-/***/ function(module, exports, __webpack_require__) {
-
-	/* Copyright (c) 2015, Brandon Jones, Colin MacKenzie IV.
-	
-	Permission is hereby granted, free of charge, to any person obtaining a copy
-	of this software and associated documentation files (the "Software"), to deal
-	in the Software without restriction, including without limitation the rights
-	to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-	copies of the Software, and to permit persons to whom the Software is
-	furnished to do so, subject to the following conditions:
-	
-	The above copyright notice and this permission notice shall be included in
-	all copies or substantial portions of the Software.
-	
-	THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-	IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-	FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-	AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-	LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-	OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
-	THE SOFTWARE. */
-	
-	var glMatrix = __webpack_require__(5);
-	
-	/**
-	 * @class 4 Dimensional Vector
-	 * @name vec4
-	 */
-	var vec4 = {};
-	
-	/**
-	 * Creates a new, empty vec4
-	 *
-	 * @returns {vec4} a new 4D vector
-	 */
-	vec4.create = function() {
-	    var out = new glMatrix.ARRAY_TYPE(4);
-	    out[0] = 0;
-	    out[1] = 0;
-	    out[2] = 0;
-	    out[3] = 0;
-	    return out;
-	};
-	
-	/**
-	 * Creates a new vec4 initialized with values from an existing vector
-	 *
-	 * @param {vec4} a vector to clone
-	 * @returns {vec4} a new 4D vector
-	 */
-	vec4.clone = function(a) {
-	    var out = new glMatrix.ARRAY_TYPE(4);
-	    out[0] = a[0];
-	    out[1] = a[1];
-	    out[2] = a[2];
-	    out[3] = a[3];
-	    return out;
-	};
-	
-	/**
-	 * Creates a new vec4 initialized with the given values
-	 *
-	 * @param {Number} x X component
-	 * @param {Number} y Y component
-	 * @param {Number} z Z component
-	 * @param {Number} w W component
-	 * @returns {vec4} a new 4D vector
-	 */
-	vec4.fromValues = function(x, y, z, w) {
-	    var out = new glMatrix.ARRAY_TYPE(4);
-	    out[0] = x;
-	    out[1] = y;
-	    out[2] = z;
-	    out[3] = w;
-	    return out;
-	};
-	
-	/**
-	 * Copy the values from one vec4 to another
-	 *
-	 * @param {vec4} out the receiving vector
-	 * @param {vec4} a the source vector
-	 * @returns {vec4} out
-	 */
-	vec4.copy = function(out, a) {
-	    out[0] = a[0];
-	    out[1] = a[1];
-	    out[2] = a[2];
-	    out[3] = a[3];
-	    return out;
-	};
-	
-	/**
-	 * Set the components of a vec4 to the given values
-	 *
-	 * @param {vec4} out the receiving vector
-	 * @param {Number} x X component
-	 * @param {Number} y Y component
-	 * @param {Number} z Z component
-	 * @param {Number} w W component
-	 * @returns {vec4} out
-	 */
-	vec4.set = function(out, x, y, z, w) {
-	    out[0] = x;
-	    out[1] = y;
-	    out[2] = z;
-	    out[3] = w;
-	    return out;
-	};
-	
-	/**
-	 * Adds two vec4's
-	 *
-	 * @param {vec4} out the receiving vector
-	 * @param {vec4} a the first operand
-	 * @param {vec4} b the second operand
-	 * @returns {vec4} out
-	 */
-	vec4.add = function(out, a, b) {
-	    out[0] = a[0] + b[0];
-	    out[1] = a[1] + b[1];
-	    out[2] = a[2] + b[2];
-	    out[3] = a[3] + b[3];
-	    return out;
-	};
-	
-	/**
-	 * Subtracts vector b from vector a
-	 *
-	 * @param {vec4} out the receiving vector
-	 * @param {vec4} a the first operand
-	 * @param {vec4} b the second operand
-	 * @returns {vec4} out
-	 */
-	vec4.subtract = function(out, a, b) {
-	    out[0] = a[0] - b[0];
-	    out[1] = a[1] - b[1];
-	    out[2] = a[2] - b[2];
-	    out[3] = a[3] - b[3];
-	    return out;
-	};
-	
-	/**
-	 * Alias for {@link vec4.subtract}
-	 * @function
-	 */
-	vec4.sub = vec4.subtract;
-	
-	/**
-	 * Multiplies two vec4's
-	 *
-	 * @param {vec4} out the receiving vector
-	 * @param {vec4} a the first operand
-	 * @param {vec4} b the second operand
-	 * @returns {vec4} out
-	 */
-	vec4.multiply = function(out, a, b) {
-	    out[0] = a[0] * b[0];
-	    out[1] = a[1] * b[1];
-	    out[2] = a[2] * b[2];
-	    out[3] = a[3] * b[3];
-	    return out;
-	};
-	
-	/**
-	 * Alias for {@link vec4.multiply}
-	 * @function
-	 */
-	vec4.mul = vec4.multiply;
-	
-	/**
-	 * Divides two vec4's
-	 *
-	 * @param {vec4} out the receiving vector
-	 * @param {vec4} a the first operand
-	 * @param {vec4} b the second operand
-	 * @returns {vec4} out
-	 */
-	vec4.divide = function(out, a, b) {
-	    out[0] = a[0] / b[0];
-	    out[1] = a[1] / b[1];
-	    out[2] = a[2] / b[2];
-	    out[3] = a[3] / b[3];
-	    return out;
-	};
-	
-	/**
-	 * Alias for {@link vec4.divide}
-	 * @function
-	 */
-	vec4.div = vec4.divide;
-	
-	/**
-	 * Math.ceil the components of a vec4
-	 *
-	 * @param {vec4} out the receiving vector
-	 * @param {vec4} a vector to ceil
-	 * @returns {vec4} out
-	 */
-	vec4.ceil = function (out, a) {
-	    out[0] = Math.ceil(a[0]);
-	    out[1] = Math.ceil(a[1]);
-	    out[2] = Math.ceil(a[2]);
-	    out[3] = Math.ceil(a[3]);
-	    return out;
-	};
-	
-	/**
-	 * Math.floor the components of a vec4
-	 *
-	 * @param {vec4} out the receiving vector
-	 * @param {vec4} a vector to floor
-	 * @returns {vec4} out
-	 */
-	vec4.floor = function (out, a) {
-	    out[0] = Math.floor(a[0]);
-	    out[1] = Math.floor(a[1]);
-	    out[2] = Math.floor(a[2]);
-	    out[3] = Math.floor(a[3]);
-	    return out;
-	};
-	
-	/**
-	 * Returns the minimum of two vec4's
-	 *
-	 * @param {vec4} out the receiving vector
-	 * @param {vec4} a the first operand
-	 * @param {vec4} b the second operand
-	 * @returns {vec4} out
-	 */
-	vec4.min = function(out, a, b) {
-	    out[0] = Math.min(a[0], b[0]);
-	    out[1] = Math.min(a[1], b[1]);
-	    out[2] = Math.min(a[2], b[2]);
-	    out[3] = Math.min(a[3], b[3]);
-	    return out;
-	};
-	
-	/**
-	 * Returns the maximum of two vec4's
-	 *
-	 * @param {vec4} out the receiving vector
-	 * @param {vec4} a the first operand
-	 * @param {vec4} b the second operand
-	 * @returns {vec4} out
-	 */
-	vec4.max = function(out, a, b) {
-	    out[0] = Math.max(a[0], b[0]);
-	    out[1] = Math.max(a[1], b[1]);
-	    out[2] = Math.max(a[2], b[2]);
-	    out[3] = Math.max(a[3], b[3]);
-	    return out;
-	};
-	
-	/**
-	 * Math.round the components of a vec4
-	 *
-	 * @param {vec4} out the receiving vector
-	 * @param {vec4} a vector to round
-	 * @returns {vec4} out
-	 */
-	vec4.round = function (out, a) {
-	    out[0] = Math.round(a[0]);
-	    out[1] = Math.round(a[1]);
-	    out[2] = Math.round(a[2]);
-	    out[3] = Math.round(a[3]);
-	    return out;
-	};
-	
-	/**
-	 * Scales a vec4 by a scalar number
-	 *
-	 * @param {vec4} out the receiving vector
-	 * @param {vec4} a the vector to scale
-	 * @param {Number} b amount to scale the vector by
-	 * @returns {vec4} out
-	 */
-	vec4.scale = function(out, a, b) {
-	    out[0] = a[0] * b;
-	    out[1] = a[1] * b;
-	    out[2] = a[2] * b;
-	    out[3] = a[3] * b;
-	    return out;
-	};
-	
-	/**
-	 * Adds two vec4's after scaling the second operand by a scalar value
-	 *
-	 * @param {vec4} out the receiving vector
-	 * @param {vec4} a the first operand
-	 * @param {vec4} b the second operand
-	 * @param {Number} scale the amount to scale b by before adding
-	 * @returns {vec4} out
-	 */
-	vec4.scaleAndAdd = function(out, a, b, scale) {
-	    out[0] = a[0] + (b[0] * scale);
-	    out[1] = a[1] + (b[1] * scale);
-	    out[2] = a[2] + (b[2] * scale);
-	    out[3] = a[3] + (b[3] * scale);
-	    return out;
-	};
-	
-	/**
-	 * Calculates the euclidian distance between two vec4's
-	 *
-	 * @param {vec4} a the first operand
-	 * @param {vec4} b the second operand
-	 * @returns {Number} distance between a and b
-	 */
-	vec4.distance = function(a, b) {
-	    var x = b[0] - a[0],
-	        y = b[1] - a[1],
-	        z = b[2] - a[2],
-	        w = b[3] - a[3];
-	    return Math.sqrt(x*x + y*y + z*z + w*w);
-	};
-	
-	/**
-	 * Alias for {@link vec4.distance}
-	 * @function
-	 */
-	vec4.dist = vec4.distance;
-	
-	/**
-	 * Calculates the squared euclidian distance between two vec4's
-	 *
-	 * @param {vec4} a the first operand
-	 * @param {vec4} b the second operand
-	 * @returns {Number} squared distance between a and b
-	 */
-	vec4.squaredDistance = function(a, b) {
-	    var x = b[0] - a[0],
-	        y = b[1] - a[1],
-	        z = b[2] - a[2],
-	        w = b[3] - a[3];
-	    return x*x + y*y + z*z + w*w;
-	};
-	
-	/**
-	 * Alias for {@link vec4.squaredDistance}
-	 * @function
-	 */
-	vec4.sqrDist = vec4.squaredDistance;
-	
-	/**
-	 * Calculates the length of a vec4
-	 *
-	 * @param {vec4} a vector to calculate length of
-	 * @returns {Number} length of a
-	 */
-	vec4.length = function (a) {
-	    var x = a[0],
-	        y = a[1],
-	        z = a[2],
-	        w = a[3];
-	    return Math.sqrt(x*x + y*y + z*z + w*w);
-	};
-	
-	/**
-	 * Alias for {@link vec4.length}
-	 * @function
-	 */
-	vec4.len = vec4.length;
-	
-	/**
-	 * Calculates the squared length of a vec4
-	 *
-	 * @param {vec4} a vector to calculate squared length of
-	 * @returns {Number} squared length of a
-	 */
-	vec4.squaredLength = function (a) {
-	    var x = a[0],
-	        y = a[1],
-	        z = a[2],
-	        w = a[3];
-	    return x*x + y*y + z*z + w*w;
-	};
-	
-	/**
-	 * Alias for {@link vec4.squaredLength}
-	 * @function
-	 */
-	vec4.sqrLen = vec4.squaredLength;
-	
-	/**
-	 * Negates the components of a vec4
-	 *
-	 * @param {vec4} out the receiving vector
-	 * @param {vec4} a vector to negate
-	 * @returns {vec4} out
-	 */
-	vec4.negate = function(out, a) {
-	    out[0] = -a[0];
-	    out[1] = -a[1];
-	    out[2] = -a[2];
-	    out[3] = -a[3];
-	    return out;
-	};
-	
-	/**
-	 * Returns the inverse of the components of a vec4
-	 *
-	 * @param {vec4} out the receiving vector
-	 * @param {vec4} a vector to invert
-	 * @returns {vec4} out
-	 */
-	vec4.inverse = function(out, a) {
-	  out[0] = 1.0 / a[0];
-	  out[1] = 1.0 / a[1];
-	  out[2] = 1.0 / a[2];
-	  out[3] = 1.0 / a[3];
-	  return out;
-	};
-	
-	/**
-	 * Normalize a vec4
-	 *
-	 * @param {vec4} out the receiving vector
-	 * @param {vec4} a vector to normalize
-	 * @returns {vec4} out
-	 */
-	vec4.normalize = function(out, a) {
-	    var x = a[0],
-	        y = a[1],
-	        z = a[2],
-	        w = a[3];
-	    var len = x*x + y*y + z*z + w*w;
-	    if (len > 0) {
-	        len = 1 / Math.sqrt(len);
-	        out[0] = x * len;
-	        out[1] = y * len;
-	        out[2] = z * len;
-	        out[3] = w * len;
-	    }
-	    return out;
-	};
-	
-	/**
-	 * Calculates the dot product of two vec4's
-	 *
-	 * @param {vec4} a the first operand
-	 * @param {vec4} b the second operand
-	 * @returns {Number} dot product of a and b
-	 */
-	vec4.dot = function (a, b) {
-	    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3];
-	};
-	
-	/**
-	 * Performs a linear interpolation between two vec4's
-	 *
-	 * @param {vec4} out the receiving vector
-	 * @param {vec4} a the first operand
-	 * @param {vec4} b the second operand
-	 * @param {Number} t interpolation amount between the two inputs
-	 * @returns {vec4} out
-	 */
-	vec4.lerp = function (out, a, b, t) {
-	    var ax = a[0],
-	        ay = a[1],
-	        az = a[2],
-	        aw = a[3];
-	    out[0] = ax + t * (b[0] - ax);
-	    out[1] = ay + t * (b[1] - ay);
-	    out[2] = az + t * (b[2] - az);
-	    out[3] = aw + t * (b[3] - aw);
-	    return out;
-	};
-	
-	/**
-	 * Generates a random vector with the given scale
-	 *
-	 * @param {vec4} out the receiving vector
-	 * @param {Number} [scale] Length of the resulting vector. If ommitted, a unit vector will be returned
-	 * @returns {vec4} out
-	 */
-	vec4.random = function (out, scale) {
-	    scale = scale || 1.0;
-	
-	    //TODO: This is a pretty awful way of doing this. Find something better.
-	    out[0] = glMatrix.RANDOM();
-	    out[1] = glMatrix.RANDOM();
-	    out[2] = glMatrix.RANDOM();
-	    out[3] = glMatrix.RANDOM();
-	    vec4.normalize(out, out);
-	    vec4.scale(out, out, scale);
-	    return out;
-	};
-	
-	/**
-	 * Transforms the vec4 with a mat4.
-	 *
-	 * @param {vec4} out the receiving vector
-	 * @param {vec4} a the vector to transform
-	 * @param {mat4} m matrix to transform with
-	 * @returns {vec4} out
-	 */
-	vec4.transformMat4 = function(out, a, m) {
-	    var x = a[0], y = a[1], z = a[2], w = a[3];
-	    out[0] = m[0] * x + m[4] * y + m[8] * z + m[12] * w;
-	    out[1] = m[1] * x + m[5] * y + m[9] * z + m[13] * w;
-	    out[2] = m[2] * x + m[6] * y + m[10] * z + m[14] * w;
-	    out[3] = m[3] * x + m[7] * y + m[11] * z + m[15] * w;
-	    return out;
-	};
-	
-	/**
-	 * Transforms the vec4 with a quat
-	 *
-	 * @param {vec4} out the receiving vector
-	 * @param {vec4} a the vector to transform
-	 * @param {quat} q quaternion to transform with
-	 * @returns {vec4} out
-	 */
-	vec4.transformQuat = function(out, a, q) {
-	    var x = a[0], y = a[1], z = a[2],
-	        qx = q[0], qy = q[1], qz = q[2], qw = q[3],
-	
-	        // calculate quat * vec
-	        ix = qw * x + qy * z - qz * y,
-	        iy = qw * y + qz * x - qx * z,
-	        iz = qw * z + qx * y - qy * x,
-	        iw = -qx * x - qy * y - qz * z;
-	
-	    // calculate result * inverse quat
-	    out[0] = ix * qw + iw * -qx + iy * -qz - iz * -qy;
-	    out[1] = iy * qw + iw * -qy + iz * -qx - ix * -qz;
-	    out[2] = iz * qw + iw * -qz + ix * -qy - iy * -qx;
-	    out[3] = a[3];
-	    return out;
-	};
-	
-	/**
-	 * Perform some operation over an array of vec4s.
-	 *
-	 * @param {Array} a the array of vectors to iterate over
-	 * @param {Number} stride Number of elements between the start of each vec4. If 0 assumes tightly packed
-	 * @param {Number} offset Number of elements to skip at the beginning of the array
-	 * @param {Number} count Number of vec4s to iterate over. If 0 iterates over entire array
-	 * @param {Function} fn Function to call for each vector in the array
-	 * @param {Object} [arg] additional argument to pass to fn
-	 * @returns {Array} a
-	 * @function
-	 */
-	vec4.forEach = (function() {
-	    var vec = vec4.create();
-	
-	    return function(a, stride, offset, count, fn, arg) {
-	        var i, l;
-	        if(!stride) {
-	            stride = 4;
-	        }
-	
-	        if(!offset) {
-	            offset = 0;
-	        }
-	        
-	        if(count) {
-	            l = Math.min((count * stride) + offset, a.length);
-	        } else {
-	            l = a.length;
-	        }
-	
-	        for(i = offset; i < l; i += stride) {
-	            vec[0] = a[i]; vec[1] = a[i+1]; vec[2] = a[i+2]; vec[3] = a[i+3];
-	            fn(vec, vec, arg);
-	            a[i] = vec[0]; a[i+1] = vec[1]; a[i+2] = vec[2]; a[i+3] = vec[3];
-	        }
-	        
-	        return a;
-	    };
-	})();
-	
-	/**
-	 * Returns a string representation of a vector
-	 *
-	 * @param {vec4} vec vector to represent as a string
-	 * @returns {String} string representation of the vector
-	 */
-	vec4.str = function (a) {
-	    return 'vec4(' + a[0] + ', ' + a[1] + ', ' + a[2] + ', ' + a[3] + ')';
-	};
-	
-	/**
-	 * Returns whether or not the vectors have exactly the same elements in the same position (when compared with ===)
-	 *
-	 * @param {vec4} a The first vector.
-	 * @param {vec4} b The second vector.
-	 * @returns {Boolean} True if the vectors are equal, false otherwise.
-	 */
-	vec4.exactEquals = function (a, b) {
-	    return a[0] === b[0] && a[1] === b[1] && a[2] === b[2] && a[3] === b[3];
-	};
-	
-	/**
-	 * Returns whether or not the vectors have approximately the same elements in the same position.
-	 *
-	 * @param {vec4} a The first vector.
-	 * @param {vec4} b The second vector.
-	 * @returns {Boolean} True if the vectors are equal, false otherwise.
-	 */
-	vec4.equals = function (a, b) {
-	    var a0 = a[0], a1 = a[1], a2 = a[2], a3 = a[3];
-	    var b0 = b[0], b1 = b[1], b2 = b[2], b3 = b[3];
-	    return (Math.abs(a0 - b0) <= glMatrix.EPSILON*Math.max(1.0, Math.abs(a0), Math.abs(b0)) &&
-	            Math.abs(a1 - b1) <= glMatrix.EPSILON*Math.max(1.0, Math.abs(a1), Math.abs(b1)) &&
-	            Math.abs(a2 - b2) <= glMatrix.EPSILON*Math.max(1.0, Math.abs(a2), Math.abs(b2)) &&
-	            Math.abs(a3 - b3) <= glMatrix.EPSILON*Math.max(1.0, Math.abs(a3), Math.abs(b3)));
-	};
-	
-	module.exports = vec4;
-
-
-/***/ },
-/* 13 */
-/***/ function(module, exports, __webpack_require__) {
-
-	/* Copyright (c) 2015, Brandon Jones, Colin MacKenzie IV.
-	
-	Permission is hereby granted, free of charge, to any person obtaining a copy
-	of this software and associated documentation files (the "Software"), to deal
-	in the Software without restriction, including without limitation the rights
-	to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-	copies of the Software, and to permit persons to whom the Software is
-	furnished to do so, subject to the following conditions:
-	
-	The above copyright notice and this permission notice shall be included in
-	all copies or substantial portions of the Software.
-	
-	THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-	IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-	FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-	AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-	LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-	OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
-	THE SOFTWARE. */
-	
-	var glMatrix = __webpack_require__(5);
-	
-	/**
-	 * @class 2 Dimensional Vector
-	 * @name vec2
-	 */
-	var vec2 = {};
-	
-	/**
-	 * Creates a new, empty vec2
-	 *
-	 * @returns {vec2} a new 2D vector
-	 */
-	vec2.create = function() {
-	    var out = new glMatrix.ARRAY_TYPE(2);
-	    out[0] = 0;
-	    out[1] = 0;
-	    return out;
-	};
-	
-	/**
-	 * Creates a new vec2 initialized with values from an existing vector
-	 *
-	 * @param {vec2} a vector to clone
-	 * @returns {vec2} a new 2D vector
-	 */
-	vec2.clone = function(a) {
-	    var out = new glMatrix.ARRAY_TYPE(2);
-	    out[0] = a[0];
-	    out[1] = a[1];
-	    return out;
-	};
-	
-	/**
-	 * Creates a new vec2 initialized with the given values
-	 *
-	 * @param {Number} x X component
-	 * @param {Number} y Y component
-	 * @returns {vec2} a new 2D vector
-	 */
-	vec2.fromValues = function(x, y) {
-	    var out = new glMatrix.ARRAY_TYPE(2);
-	    out[0] = x;
-	    out[1] = y;
-	    return out;
-	};
-	
-	/**
-	 * Copy the values from one vec2 to another
-	 *
-	 * @param {vec2} out the receiving vector
-	 * @param {vec2} a the source vector
-	 * @returns {vec2} out
-	 */
-	vec2.copy = function(out, a) {
-	    out[0] = a[0];
-	    out[1] = a[1];
-	    return out;
-	};
-	
-	/**
-	 * Set the components of a vec2 to the given values
-	 *
-	 * @param {vec2} out the receiving vector
-	 * @param {Number} x X component
-	 * @param {Number} y Y component
-	 * @returns {vec2} out
-	 */
-	vec2.set = function(out, x, y) {
-	    out[0] = x;
-	    out[1] = y;
-	    return out;
-	};
-	
-	/**
-	 * Adds two vec2's
-	 *
-	 * @param {vec2} out the receiving vector
-	 * @param {vec2} a the first operand
-	 * @param {vec2} b the second operand
-	 * @returns {vec2} out
-	 */
-	vec2.add = function(out, a, b) {
-	    out[0] = a[0] + b[0];
-	    out[1] = a[1] + b[1];
-	    return out;
-	};
-	
-	/**
-	 * Subtracts vector b from vector a
-	 *
-	 * @param {vec2} out the receiving vector
-	 * @param {vec2} a the first operand
-	 * @param {vec2} b the second operand
-	 * @returns {vec2} out
-	 */
-	vec2.subtract = function(out, a, b) {
-	    out[0] = a[0] - b[0];
-	    out[1] = a[1] - b[1];
-	    return out;
-	};
-	
-	/**
-	 * Alias for {@link vec2.subtract}
-	 * @function
-	 */
-	vec2.sub = vec2.subtract;
-	
-	/**
-	 * Multiplies two vec2's
-	 *
-	 * @param {vec2} out the receiving vector
-	 * @param {vec2} a the first operand
-	 * @param {vec2} b the second operand
-	 * @returns {vec2} out
-	 */
-	vec2.multiply = function(out, a, b) {
-	    out[0] = a[0] * b[0];
-	    out[1] = a[1] * b[1];
-	    return out;
-	};
-	
-	/**
-	 * Alias for {@link vec2.multiply}
-	 * @function
-	 */
-	vec2.mul = vec2.multiply;
-	
-	/**
-	 * Divides two vec2's
-	 *
-	 * @param {vec2} out the receiving vector
-	 * @param {vec2} a the first operand
-	 * @param {vec2} b the second operand
-	 * @returns {vec2} out
-	 */
-	vec2.divide = function(out, a, b) {
-	    out[0] = a[0] / b[0];
-	    out[1] = a[1] / b[1];
-	    return out;
-	};
-	
-	/**
-	 * Alias for {@link vec2.divide}
-	 * @function
-	 */
-	vec2.div = vec2.divide;
-	
-	/**
-	 * Math.ceil the components of a vec2
-	 *
-	 * @param {vec2} out the receiving vector
-	 * @param {vec2} a vector to ceil
-	 * @returns {vec2} out
-	 */
-	vec2.ceil = function (out, a) {
-	    out[0] = Math.ceil(a[0]);
-	    out[1] = Math.ceil(a[1]);
-	    return out;
-	};
-	
-	/**
-	 * Math.floor the components of a vec2
-	 *
-	 * @param {vec2} out the receiving vector
-	 * @param {vec2} a vector to floor
-	 * @returns {vec2} out
-	 */
-	vec2.floor = function (out, a) {
-	    out[0] = Math.floor(a[0]);
-	    out[1] = Math.floor(a[1]);
-	    return out;
-	};
-	
-	/**
-	 * Returns the minimum of two vec2's
-	 *
-	 * @param {vec2} out the receiving vector
-	 * @param {vec2} a the first operand
-	 * @param {vec2} b the second operand
-	 * @returns {vec2} out
-	 */
-	vec2.min = function(out, a, b) {
-	    out[0] = Math.min(a[0], b[0]);
-	    out[1] = Math.min(a[1], b[1]);
-	    return out;
-	};
-	
-	/**
-	 * Returns the maximum of two vec2's
-	 *
-	 * @param {vec2} out the receiving vector
-	 * @param {vec2} a the first operand
-	 * @param {vec2} b the second operand
-	 * @returns {vec2} out
-	 */
-	vec2.max = function(out, a, b) {
-	    out[0] = Math.max(a[0], b[0]);
-	    out[1] = Math.max(a[1], b[1]);
-	    return out;
-	};
-	
-	/**
-	 * Math.round the components of a vec2
-	 *
-	 * @param {vec2} out the receiving vector
-	 * @param {vec2} a vector to round
-	 * @returns {vec2} out
-	 */
-	vec2.round = function (out, a) {
-	    out[0] = Math.round(a[0]);
-	    out[1] = Math.round(a[1]);
-	    return out;
-	};
-	
-	/**
-	 * Scales a vec2 by a scalar number
-	 *
-	 * @param {vec2} out the receiving vector
-	 * @param {vec2} a the vector to scale
-	 * @param {Number} b amount to scale the vector by
-	 * @returns {vec2} out
-	 */
-	vec2.scale = function(out, a, b) {
-	    out[0] = a[0] * b;
-	    out[1] = a[1] * b;
-	    return out;
-	};
-	
-	/**
-	 * Adds two vec2's after scaling the second operand by a scalar value
-	 *
-	 * @param {vec2} out the receiving vector
-	 * @param {vec2} a the first operand
-	 * @param {vec2} b the second operand
-	 * @param {Number} scale the amount to scale b by before adding
-	 * @returns {vec2} out
-	 */
-	vec2.scaleAndAdd = function(out, a, b, scale) {
-	    out[0] = a[0] + (b[0] * scale);
-	    out[1] = a[1] + (b[1] * scale);
-	    return out;
-	};
-	
-	/**
-	 * Calculates the euclidian distance between two vec2's
-	 *
-	 * @param {vec2} a the first operand
-	 * @param {vec2} b the second operand
-	 * @returns {Number} distance between a and b
-	 */
-	vec2.distance = function(a, b) {
-	    var x = b[0] - a[0],
-	        y = b[1] - a[1];
-	    return Math.sqrt(x*x + y*y);
-	};
-	
-	/**
-	 * Alias for {@link vec2.distance}
-	 * @function
-	 */
-	vec2.dist = vec2.distance;
-	
-	/**
-	 * Calculates the squared euclidian distance between two vec2's
-	 *
-	 * @param {vec2} a the first operand
-	 * @param {vec2} b the second operand
-	 * @returns {Number} squared distance between a and b
-	 */
-	vec2.squaredDistance = function(a, b) {
-	    var x = b[0] - a[0],
-	        y = b[1] - a[1];
-	    return x*x + y*y;
-	};
-	
-	/**
-	 * Alias for {@link vec2.squaredDistance}
-	 * @function
-	 */
-	vec2.sqrDist = vec2.squaredDistance;
-	
-	/**
-	 * Calculates the length of a vec2
-	 *
-	 * @param {vec2} a vector to calculate length of
-	 * @returns {Number} length of a
-	 */
-	vec2.length = function (a) {
-	    var x = a[0],
-	        y = a[1];
-	    return Math.sqrt(x*x + y*y);
-	};
-	
-	/**
-	 * Alias for {@link vec2.length}
-	 * @function
-	 */
-	vec2.len = vec2.length;
-	
-	/**
-	 * Calculates the squared length of a vec2
-	 *
-	 * @param {vec2} a vector to calculate squared length of
-	 * @returns {Number} squared length of a
-	 */
-	vec2.squaredLength = function (a) {
-	    var x = a[0],
-	        y = a[1];
-	    return x*x + y*y;
-	};
-	
-	/**
-	 * Alias for {@link vec2.squaredLength}
-	 * @function
-	 */
-	vec2.sqrLen = vec2.squaredLength;
-	
-	/**
-	 * Negates the components of a vec2
-	 *
-	 * @param {vec2} out the receiving vector
-	 * @param {vec2} a vector to negate
-	 * @returns {vec2} out
-	 */
-	vec2.negate = function(out, a) {
-	    out[0] = -a[0];
-	    out[1] = -a[1];
-	    return out;
-	};
-	
-	/**
-	 * Returns the inverse of the components of a vec2
-	 *
-	 * @param {vec2} out the receiving vector
-	 * @param {vec2} a vector to invert
-	 * @returns {vec2} out
-	 */
-	vec2.inverse = function(out, a) {
-	  out[0] = 1.0 / a[0];
-	  out[1] = 1.0 / a[1];
-	  return out;
-	};
-	
-	/**
-	 * Normalize a vec2
-	 *
-	 * @param {vec2} out the receiving vector
-	 * @param {vec2} a vector to normalize
-	 * @returns {vec2} out
-	 */
-	vec2.normalize = function(out, a) {
-	    var x = a[0],
-	        y = a[1];
-	    var len = x*x + y*y;
-	    if (len > 0) {
-	        //TODO: evaluate use of glm_invsqrt here?
-	        len = 1 / Math.sqrt(len);
-	        out[0] = a[0] * len;
-	        out[1] = a[1] * len;
-	    }
-	    return out;
-	};
-	
-	/**
-	 * Calculates the dot product of two vec2's
-	 *
-	 * @param {vec2} a the first operand
-	 * @param {vec2} b the second operand
-	 * @returns {Number} dot product of a and b
-	 */
-	vec2.dot = function (a, b) {
-	    return a[0] * b[0] + a[1] * b[1];
-	};
-	
-	/**
-	 * Computes the cross product of two vec2's
-	 * Note that the cross product must by definition produce a 3D vector
-	 *
-	 * @param {vec3} out the receiving vector
-	 * @param {vec2} a the first operand
-	 * @param {vec2} b the second operand
-	 * @returns {vec3} out
-	 */
-	vec2.cross = function(out, a, b) {
-	    var z = a[0] * b[1] - a[1] * b[0];
-	    out[0] = out[1] = 0;
-	    out[2] = z;
-	    return out;
-	};
-	
-	/**
-	 * Performs a linear interpolation between two vec2's
-	 *
-	 * @param {vec2} out the receiving vector
-	 * @param {vec2} a the first operand
-	 * @param {vec2} b the second operand
-	 * @param {Number} t interpolation amount between the two inputs
-	 * @returns {vec2} out
-	 */
-	vec2.lerp = function (out, a, b, t) {
-	    var ax = a[0],
-	        ay = a[1];
-	    out[0] = ax + t * (b[0] - ax);
-	    out[1] = ay + t * (b[1] - ay);
-	    return out;
-	};
-	
-	/**
-	 * Generates a random vector with the given scale
-	 *
-	 * @param {vec2} out the receiving vector
-	 * @param {Number} [scale] Length of the resulting vector. If ommitted, a unit vector will be returned
-	 * @returns {vec2} out
-	 */
-	vec2.random = function (out, scale) {
-	    scale = scale || 1.0;
-	    var r = glMatrix.RANDOM() * 2.0 * Math.PI;
-	    out[0] = Math.cos(r) * scale;
-	    out[1] = Math.sin(r) * scale;
-	    return out;
-	};
-	
-	/**
-	 * Transforms the vec2 with a mat2
-	 *
-	 * @param {vec2} out the receiving vector
-	 * @param {vec2} a the vector to transform
-	 * @param {mat2} m matrix to transform with
-	 * @returns {vec2} out
-	 */
-	vec2.transformMat2 = function(out, a, m) {
-	    var x = a[0],
-	        y = a[1];
-	    out[0] = m[0] * x + m[2] * y;
-	    out[1] = m[1] * x + m[3] * y;
-	    return out;
-	};
-	
-	/**
-	 * Transforms the vec2 with a mat2d
-	 *
-	 * @param {vec2} out the receiving vector
-	 * @param {vec2} a the vector to transform
-	 * @param {mat2d} m matrix to transform with
-	 * @returns {vec2} out
-	 */
-	vec2.transformMat2d = function(out, a, m) {
-	    var x = a[0],
-	        y = a[1];
-	    out[0] = m[0] * x + m[2] * y + m[4];
-	    out[1] = m[1] * x + m[3] * y + m[5];
-	    return out;
-	};
-	
-	/**
-	 * Transforms the vec2 with a mat3
-	 * 3rd vector component is implicitly '1'
-	 *
-	 * @param {vec2} out the receiving vector
-	 * @param {vec2} a the vector to transform
-	 * @param {mat3} m matrix to transform with
-	 * @returns {vec2} out
-	 */
-	vec2.transformMat3 = function(out, a, m) {
-	    var x = a[0],
-	        y = a[1];
-	    out[0] = m[0] * x + m[3] * y + m[6];
-	    out[1] = m[1] * x + m[4] * y + m[7];
-	    return out;
-	};
-	
-	/**
-	 * Transforms the vec2 with a mat4
-	 * 3rd vector component is implicitly '0'
-	 * 4th vector component is implicitly '1'
-	 *
-	 * @param {vec2} out the receiving vector
-	 * @param {vec2} a the vector to transform
-	 * @param {mat4} m matrix to transform with
-	 * @returns {vec2} out
-	 */
-	vec2.transformMat4 = function(out, a, m) {
-	    var x = a[0], 
-	        y = a[1];
-	    out[0] = m[0] * x + m[4] * y + m[12];
-	    out[1] = m[1] * x + m[5] * y + m[13];
-	    return out;
-	};
-	
-	/**
-	 * Perform some operation over an array of vec2s.
-	 *
-	 * @param {Array} a the array of vectors to iterate over
-	 * @param {Number} stride Number of elements between the start of each vec2. If 0 assumes tightly packed
-	 * @param {Number} offset Number of elements to skip at the beginning of the array
-	 * @param {Number} count Number of vec2s to iterate over. If 0 iterates over entire array
-	 * @param {Function} fn Function to call for each vector in the array
-	 * @param {Object} [arg] additional argument to pass to fn
-	 * @returns {Array} a
-	 * @function
-	 */
-	vec2.forEach = (function() {
-	    var vec = vec2.create();
-	
-	    return function(a, stride, offset, count, fn, arg) {
-	        var i, l;
-	        if(!stride) {
-	            stride = 2;
-	        }
-	
-	        if(!offset) {
-	            offset = 0;
-	        }
-	        
-	        if(count) {
-	            l = Math.min((count * stride) + offset, a.length);
-	        } else {
-	            l = a.length;
-	        }
-	
-	        for(i = offset; i < l; i += stride) {
-	            vec[0] = a[i]; vec[1] = a[i+1];
-	            fn(vec, vec, arg);
-	            a[i] = vec[0]; a[i+1] = vec[1];
-	        }
-	        
-	        return a;
-	    };
-	})();
-	
-	/**
-	 * Returns a string representation of a vector
-	 *
-	 * @param {vec2} vec vector to represent as a string
-	 * @returns {String} string representation of the vector
-	 */
-	vec2.str = function (a) {
-	    return 'vec2(' + a[0] + ', ' + a[1] + ')';
-	};
-	
-	/**
-	 * Returns whether or not the vectors exactly have the same elements in the same position (when compared with ===)
-	 *
-	 * @param {vec2} a The first vector.
-	 * @param {vec2} b The second vector.
-	 * @returns {Boolean} True if the vectors are equal, false otherwise.
-	 */
-	vec2.exactEquals = function (a, b) {
-	    return a[0] === b[0] && a[1] === b[1];
-	};
-	
-	/**
-	 * Returns whether or not the vectors have approximately the same elements in the same position.
-	 *
-	 * @param {vec2} a The first vector.
-	 * @param {vec2} b The second vector.
-	 * @returns {Boolean} True if the vectors are equal, false otherwise.
-	 */
-	vec2.equals = function (a, b) {
-	    var a0 = a[0], a1 = a[1];
-	    var b0 = b[0], b1 = b[1];
-	    return (Math.abs(a0 - b0) <= glMatrix.EPSILON*Math.max(1.0, Math.abs(a0), Math.abs(b0)) &&
-	            Math.abs(a1 - b1) <= glMatrix.EPSILON*Math.max(1.0, Math.abs(a1), Math.abs(b1)));
-	};
-	
-	module.exports = vec2;
-
-
-/***/ },
-/* 14 */
-/***/ function(module, exports, __webpack_require__) {
+/***/ (function(module, exports, __webpack_require__) {
 
 	'use strict';
 	
@@ -7151,9 +653,9 @@
 	
 	exports.default = Bound;
 
-/***/ },
-/* 15 */
-/***/ function(module, exports, __webpack_require__) {
+/***/ }),
+/* 6 */
+/***/ (function(module, exports, __webpack_require__) {
 
 	'use strict';
 	
@@ -7161,8 +663,8 @@
 	  value: true
 	});
 	exports.default = Renderer;
-	var THREE = __webpack_require__(16);
-	var OrbitControls = __webpack_require__(17)(THREE);
+	var THREE = __webpack_require__(7);
+	var OrbitControls = __webpack_require__(8)(THREE);
 	
 	function Camera(canvas) {
 	  var camera = new THREE.PerspectiveCamera(10, canvas.width / canvas.height, 0.1, 1000);
@@ -7229,10 +731,9 @@
 	  window.addEventListener('load', function (e) {
 	    setup();
 	    resize();
+	    window.addEventListener('resize', resize);
 	    rendererReady();
 	  });
-	
-	  window.addEventListener('resize', resize);
 	
 	  return {
 	    draw: draw,
@@ -7247,9 +748,9 @@
 	  };
 	}
 
-/***/ },
-/* 16 */
-/***/ function(module, exports, __webpack_require__) {
+/***/ }),
+/* 7 */
+/***/ (function(module, exports, __webpack_require__) {
 
 	(function (global, factory) {
 		 true ? factory(exports) :
@@ -49550,9 +43051,9 @@
 	})));
 
 
-/***/ },
-/* 17 */
-/***/ function(module, exports) {
+/***/ }),
+/* 8 */
+/***/ (function(module, exports) {
 
 	module.exports = function(THREE) {
 		var MOUSE = THREE.MOUSE
@@ -50675,9 +44176,9 @@
 	}
 
 
-/***/ },
-/* 18 */
-/***/ function(module, exports, __webpack_require__) {
+/***/ }),
+/* 9 */
+/***/ (function(module, exports, __webpack_require__) {
 
 	'use strict';
 	
@@ -50737,27 +44238,22 @@
 	  };
 	};
 	
-	var _statsJs = __webpack_require__(19);
+	var _statsJs = __webpack_require__(10);
 	
 	var _statsJs2 = _interopRequireDefault(_statsJs);
 
 	function _interopRequireDefault(obj) { return obj && obj.__esModule ? obj : { default: obj }; }
 
-/***/ },
-/* 19 */
-/***/ function(module, exports) {
+/***/ }),
+/* 10 */
+/***/ (function(module, exports, __webpack_require__) {
 
-	// stats.js - http://github.com/mrdoob/stats.js
-	var Stats=function(){var l=Date.now(),m=l,g=0,n=Infinity,o=0,h=0,p=Infinity,q=0,r=0,s=0,f=document.createElement("div");f.id="stats";f.addEventListener("mousedown",function(b){b.preventDefault();t(++s%2)},!1);f.style.cssText="width:80px;opacity:0.9;cursor:pointer";var a=document.createElement("div");a.id="fps";a.style.cssText="padding:0 0 3px 3px;text-align:left;background-color:#002";f.appendChild(a);var i=document.createElement("div");i.id="fpsText";i.style.cssText="color:#0ff;font-family:Helvetica,Arial,sans-serif;font-size:9px;font-weight:bold;line-height:15px";
-	i.innerHTML="FPS";a.appendChild(i);var c=document.createElement("div");c.id="fpsGraph";c.style.cssText="position:relative;width:74px;height:30px;background-color:#0ff";for(a.appendChild(c);74>c.children.length;){var j=document.createElement("span");j.style.cssText="width:1px;height:30px;float:left;background-color:#113";c.appendChild(j)}var d=document.createElement("div");d.id="ms";d.style.cssText="padding:0 0 3px 3px;text-align:left;background-color:#020;display:none";f.appendChild(d);var k=document.createElement("div");
-	k.id="msText";k.style.cssText="color:#0f0;font-family:Helvetica,Arial,sans-serif;font-size:9px;font-weight:bold;line-height:15px";k.innerHTML="MS";d.appendChild(k);var e=document.createElement("div");e.id="msGraph";e.style.cssText="position:relative;width:74px;height:30px;background-color:#0f0";for(d.appendChild(e);74>e.children.length;)j=document.createElement("span"),j.style.cssText="width:1px;height:30px;float:left;background-color:#131",e.appendChild(j);var t=function(b){s=b;switch(s){case 0:a.style.display=
-	"block";d.style.display="none";break;case 1:a.style.display="none",d.style.display="block"}};return{REVISION:12,domElement:f,setMode:t,begin:function(){l=Date.now()},end:function(){var b=Date.now();g=b-l;n=Math.min(n,g);o=Math.max(o,g);k.textContent=g+" MS ("+n+"-"+o+")";var a=Math.min(30,30-30*(g/200));e.appendChild(e.firstChild).style.height=a+"px";r++;b>m+1E3&&(h=Math.round(1E3*r/(b-m)),p=Math.min(p,h),q=Math.max(q,h),i.textContent=h+" FPS ("+p+"-"+q+")",a=Math.min(30,30-30*(h/100)),c.appendChild(c.firstChild).style.height=
-	a+"px",m=b,r=0);return b},update:function(){l=this.end()}}};"object"===typeof module&&(module.exports=Stats);
+	!function(e,t){ true?module.exports=t():"function"==typeof define&&define.amd?define(t):e.Stats=t()}(this,function(){"use strict";var c=function(){var n=0,l=document.createElement("div");function e(e){return l.appendChild(e.dom),e}function t(e){for(var t=0;t<l.children.length;t++)l.children[t].style.display=t===e?"block":"none";n=e}l.style.cssText="position:fixed;top:0;left:0;cursor:pointer;opacity:0.9;z-index:10000",l.addEventListener("click",function(e){e.preventDefault(),t(++n%l.children.length)},!1);var i=(performance||Date).now(),a=i,o=0,f=e(new c.Panel("FPS","#0ff","#002")),r=e(new c.Panel("MS","#0f0","#020"));if(self.performance&&self.performance.memory)var d=e(new c.Panel("MB","#f08","#201"));return t(0),{REVISION:16,dom:l,addPanel:e,showPanel:t,begin:function(){i=(performance||Date).now()},end:function(){o++;var e=(performance||Date).now();if(r.update(e-i,200),a+1e3<=e&&(f.update(1e3*o/(e-a),100),a=e,o=0,d)){var t=performance.memory;d.update(t.usedJSHeapSize/1048576,t.jsHeapSizeLimit/1048576)}return e},update:function(){i=this.end()},domElement:l,setMode:t}};return c.Panel=function(n,l,i){var a=1/0,o=0,f=Math.round,r=f(window.devicePixelRatio||1),d=80*r,e=48*r,c=3*r,p=2*r,u=3*r,s=15*r,m=74*r,h=30*r,y=document.createElement("canvas");y.width=d,y.height=e,y.style.cssText="width:80px;height:48px";var v=y.getContext("2d");return v.font="bold "+9*r+"px Helvetica,Arial,sans-serif",v.textBaseline="top",v.fillStyle=i,v.fillRect(0,0,d,e),v.fillStyle=l,v.fillText(n,c,p),v.fillRect(u,s,m,h),v.fillStyle=i,v.globalAlpha=.9,v.fillRect(u,s,m,h),{dom:y,update:function(e,t){a=Math.min(a,e),o=Math.max(o,e),v.fillStyle=i,v.globalAlpha=1,v.fillRect(0,0,d,s),v.fillStyle=l,v.fillText(f(e)+" "+n+" ("+f(a)+"-"+f(o)+")",c,p),v.drawImage(y,u+r,s,m-r,h,u,s,m-r,h),v.fillRect(u+m-r,s,r,h),v.fillStyle=i,v.globalAlpha=.9,v.fillRect(u+m-r,s,r,f((1-e/t)*h))}}},c});
 
 
-/***/ },
-/* 20 */
-/***/ function(module, exports, __webpack_require__) {
+/***/ }),
+/* 11 */
+/***/ (function(module, exports, __webpack_require__) {
 
 	'use strict';
 	
@@ -50767,7 +44263,7 @@
 	
 	var _glMatrix = __webpack_require__(4);
 	
-	var THREE = __webpack_require__(16);
+	var THREE = __webpack_require__(7);
 	
 	
 	function Painters(gl) {
@@ -50781,8 +44277,8 @@
 	  (function () {
 	    var prog = gl.createProgram();
 	
-	    var vs = getShader(__webpack_require__(21), gl.VERTEX_SHADER);
-	    var fs = getShader(__webpack_require__(22), gl.FRAGMENT_SHADER);
+	    var vs = getShader(__webpack_require__(12), gl.VERTEX_SHADER);
+	    var fs = getShader(__webpack_require__(13), gl.FRAGMENT_SHADER);
 	    addShaders(prog, [vs, fs]);
 	
 	    var v_id = gl.getAttribLocation(prog, "v_id");
@@ -50878,8 +44374,8 @@
 	
 	  (function () {
 	    var progcube = gl.createProgram();
-	    var vs = getShader(__webpack_require__(23), gl.VERTEX_SHADER);
-	    var fs = getShader(__webpack_require__(24), gl.FRAGMENT_SHADER);
+	    var vs = getShader(__webpack_require__(14), gl.VERTEX_SHADER);
+	    var fs = getShader(__webpack_require__(15), gl.FRAGMENT_SHADER);
 	    addShaders(progcube, [vs, fs]);
 	
 	    var u_grid2 = gl.getUniformLocation(progcube, "u_grid");
@@ -50895,8 +44391,8 @@
 	
 	    var progline = gl.createProgram();
 	
-	    vs = getShader(__webpack_require__(25), gl.VERTEX_SHADER);
-	    fs = getShader(__webpack_require__(26), gl.FRAGMENT_SHADER);
+	    vs = getShader(__webpack_require__(16), gl.VERTEX_SHADER);
+	    fs = getShader(__webpack_require__(17), gl.FRAGMENT_SHADER);
 	    addShaders(progline, [vs, fs]);
 	
 	    var u_grid = gl.getUniformLocation(progline, "u_grid");
@@ -51167,45 +44663,45 @@
 	
 	exports.default = Painters;
 
-/***/ },
-/* 21 */
-/***/ function(module, exports) {
+/***/ }),
+/* 12 */
+/***/ (function(module, exports) {
 
 	module.exports = "\nuniform mat4 u_viewProj;\n\nattribute float v_id;\nuniform sampler2D u_particles;\nuniform int u_texLength;\n\nvarying vec3 f_col;\n\nvoid main() {\n    int pIdx = int(v_id) * 2;\n    int vIdx = int(v_id) * 2 + 1;\n\n    int pV = pIdx / u_texLength;\n    int pU = pIdx - pV * u_texLength;\n\n    int vV = vIdx / u_texLength;\n    int vU = vIdx - vV * u_texLength;\n\n    vec2 pUV = (vec2(pU, pV) + 0.01) / float(u_texLength);\n    vec2 vUV = (vec2(vU, vV) + 0.01) / float(u_texLength);\n\n    vec3 v_pos = texture2D(u_particles, pUV).rgb;\n    vec3 v_vel = texture2D(u_particles, vUV).rgb;\n\n    f_col = clamp(mix(vec3(0,0,1), vec3(0,0.2,1), texture2D(u_particles, pUV).a) + vec3(length(v_vel) / 4.0), vec3(0,0,0), vec3(1,1,1));\n    gl_Position = u_viewProj * vec4(v_pos, 1.0);\n    gl_PointSize = 3.0;\n}"
 
-/***/ },
-/* 22 */
-/***/ function(module, exports) {
+/***/ }),
+/* 13 */
+/***/ (function(module, exports) {
 
 	module.exports = "\nprecision highp float;\n\nvarying vec3 f_col;\n\nvoid main() {\n  gl_FragColor = vec4(f_col, 1.0);\n}"
 
-/***/ },
-/* 23 */
-/***/ function(module, exports) {
+/***/ }),
+/* 14 */
+/***/ (function(module, exports) {
 
-	module.exports = "\nuniform sampler2D u_grid;\nuniform ivec3 u_count;\nuniform vec3 u_min;\nuniform float u_cellSize;\nuniform mat4 u_viewProj;\nuniform int u_texLength;\nuniform int u_mode;\nuniform int u_c;\n\nattribute float v_id;\n\nvarying vec4 f_col;\n\nivec3 toXYZ(int idx, ivec3 count) {\n    int z = idx / (count.x * count.y);\n    int y = (idx - z * (count.x * count.y)) / count.x;\n    int x = idx - y * count.x - z * (count.x * count.y);\n\n    return ivec3(x,y,z);\n}\n\nint toFlat(ivec3 idx, ivec3 count) {\n    return idx.x + idx.y * count.x + idx.z * count.x * count.y;\n}\n\nivec3 UVtoXYZ(vec2 uv, int texLength, ivec3 count) {\n    ivec2 pIdx = ivec2(floor(float(texLength) * uv));\n    int idx = pIdx.x + pIdx.y * texLength;\n    return toXYZ(idx, count);\n}\n\nvec2 XYZtoUV(ivec3 idx, int texLength, ivec3 count) {\n    int i = toFlat(idx, count);\n    int v = i / texLength;\n    int u = i - v * texLength;\n    return (vec2(u, v) + 0.01) / float(texLength);\n}\n\nvec4 gridAt(sampler2D grid, ivec3 idx, ivec3 count, int texLength) {\n    vec2 uv = XYZtoUV(idx, texLength, count);\n    \n    return texture2D(grid, uv);\n}\n\nfloat gridComponentAt(sampler2D grid, ivec3 idx, ivec3 count, int texLength, int c) {\n    vec2 uv = XYZtoUV(idx, texLength, count);\n    \n    if (c == 0) return texture2D(grid, uv)[0];\n    if (c == 1) return texture2D(grid, uv)[1];\n    if (c == 2) return texture2D(grid, uv)[2];\n    if (c == 3) return texture2D(grid, uv)[3];\n    return 0.0;\n}\n\nbool checkIdx(ivec3 idx, ivec3 count) {\n    return all(greaterThanEqual(idx, ivec3(0,0,0))) && all(lessThan(idx, count));\n}\n\nivec3 clampIdx(ivec3 idx, ivec3 low, ivec3 high) {\n    return ivec3(clamp(vec3(idx), vec3(low), vec3(high)));\n}\n\nvec3 fractionalIndexOf(vec3 pos, vec3 min, float cellSize) {\n    return (pos - min) / cellSize;\n}\n\nivec3 indexOf(vec3 pos, vec3 min, float cellSize) {\n    return ivec3(floor(fractionalIndexOf(pos, min, cellSize)));\n}\n\nvec3 positionOf(ivec3 idx, vec3 min, float cellSize) {\n    return vec3(idx)*cellSize + min;\n}\n\nvec4 gridInterpolate(sampler2D grid, vec3 pos, vec3 min, vec3 offset, ivec3 count, int texLength, float cellSize) {\n    \n    vec3 fIdx = fractionalIndexOf(pos, min, cellSize) + offset;\n    fIdx = clamp(fIdx, vec3(0,0,0), fIdx);\n    vec3 l = clamp(floor(fIdx), vec3(0,0,0), vec3(count - 1));\n    vec3 U = clamp(ceil(fIdx), vec3(0,0,0), vec3(count - 1));\n\n    vec4 lll = gridAt(grid, ivec3(l.x, l.y, l.z), count, texLength);\n    vec4 llU = gridAt(grid, ivec3(l.x, l.y, U.z), count, texLength);\n    vec4 lUl = gridAt(grid, ivec3(l.x, U.y, l.z), count, texLength);\n    vec4 lUU = gridAt(grid, ivec3(l.x, U.y, U.z), count, texLength);\n    vec4 Ull = gridAt(grid, ivec3(U.x, l.y, l.z), count, texLength);\n    vec4 UlU = gridAt(grid, ivec3(U.x, l.y, U.z), count, texLength);\n    vec4 UUl = gridAt(grid, ivec3(U.x, U.y, l.z), count, texLength);\n    vec4 UUU = gridAt(grid, ivec3(U.x, U.y, U.z), count, texLength);\n\n    vec4 k1 = l.z == U.z ? lll : (U.z - fIdx.z) * lll + (fIdx.z - l.z) * llU;\n    vec4 k2 = l.z == U.z ? lUl : (U.z - fIdx.z) * lUl + (fIdx.z - l.z) * lUU;\n    vec4 k3 = l.z == U.z ? Ull : (U.z - fIdx.z) * Ull + (fIdx.z - l.z) * UlU;\n    vec4 k4 = l.z == U.z ? UUl : (U.z - fIdx.z) * UUl + (fIdx.z - l.z) * UUU;\n\n    vec4 j1 = l.y == U.y ? k1 : (U.y - fIdx.y) * k1 + (fIdx.y - l.y) * k2;\n    vec4 j2 = l.y == U.y ? k3 : (U.y - fIdx.y) * k3 + (fIdx.y - l.y) * k4;\n\n    return l.x == U.x ? j1 : (U.x - fIdx.x) * j1 + (fIdx.x - l.x) * j2;\n}\n\nfloat gridComponentInterpolate(sampler2D grid, vec3 pos, vec3 min, vec3 offset, ivec3 count, int texLength, float cellSize, int c) {\n    \n    vec3 fIdx = fractionalIndexOf(pos, min, cellSize) + offset;\n    fIdx = clamp(fIdx, vec3(0,0,0), fIdx);\n    vec3 l = clamp(floor(fIdx), vec3(0,0,0), vec3(count - 1));\n    vec3 U = clamp(ceil(fIdx), vec3(0,0,0), vec3(count - 1));\n\n    float lll = gridComponentAt(grid, ivec3(l.x, l.y, l.z), count, texLength, c);\n    float llU = gridComponentAt(grid, ivec3(l.x, l.y, U.z), count, texLength, c);\n    float lUl = gridComponentAt(grid, ivec3(l.x, U.y, l.z), count, texLength, c);\n    float lUU = gridComponentAt(grid, ivec3(l.x, U.y, U.z), count, texLength, c);\n    float Ull = gridComponentAt(grid, ivec3(U.x, l.y, l.z), count, texLength, c);\n    float UlU = gridComponentAt(grid, ivec3(U.x, l.y, U.z), count, texLength, c);\n    float UUl = gridComponentAt(grid, ivec3(U.x, U.y, l.z), count, texLength, c);\n    float UUU = gridComponentAt(grid, ivec3(U.x, U.y, U.z), count, texLength, c);\n\n    float k1 = l.z == U.z ? lll : (U.z - fIdx.z) * lll + (fIdx.z - l.z) * llU;\n    float k2 = l.z == U.z ? lUl : (U.z - fIdx.z) * lUl + (fIdx.z - l.z) * lUU;\n    float k3 = l.z == U.z ? Ull : (U.z - fIdx.z) * Ull + (fIdx.z - l.z) * UlU;\n    float k4 = l.z == U.z ? UUl : (U.z - fIdx.z) * UUl + (fIdx.z - l.z) * UUU;\n\n    float j1 = l.y == U.y ? k1 : (U.y - fIdx.y) * k1 + (fIdx.y - l.y) * k2;\n    float j2 = l.y == U.y ? k3 : (U.y - fIdx.y) * k3 + (fIdx.y - l.y) * k4;\n\n    return l.x == U.x ? j1 : (U.x - fIdx.x) * j1 + (fIdx.x - l.x) * j2;\n}\n\nvoid main() {\n\n  ivec3 idx = toXYZ(int(v_id), u_count);\n\n  vec3 pos = positionOf(idx, u_min, u_cellSize) + vec3(0.5,0.5,0.5) * u_cellSize;\n\n  vec4 val = gridAt(u_grid, idx, u_count, u_texLength);\n\n  if (u_mode == 0) {\n    float v2 = val.r - 4.0 * floor(val.r / 4.0);\n    float v1 = v2 - 2.0 * floor(v2 / 2.0);\n\n    f_col = vec4(\n    max(float(v1 >= 1.0), 0.1),\n    max(float(v2 >= 2.0), 0.1),\n    max(float(val.r >= 4.0), 0.1),\n    0.2);\n  } else if (u_mode == 1) {\n    f_col = vec4(10.0*vec3(abs(val)), 0.2);\n  } else if (u_mode == 2) {\n    for (int i = 0; i < 3; ++i) {\n      if (i == u_c) {\n        f_col = vec4(10.0*vec3(abs(val[i])), 0.2);   \n        break;\n      }\n    }\n  }\n\n  vec4 p = u_viewProj * vec4(pos, 1.0);\n  p /= p[3];\n  gl_Position = p;\n\n  gl_PointSize = 10.0;\n\n  if (!checkIdx(idx, u_count - 1)) {\n    gl_PointSize = 0.0;\n    gl_Position = vec4(100,100,0.0,1.0);\n  }\n}"
+	module.exports = "\nuniform sampler2D u_grid;\nuniform ivec3 u_count;\nuniform vec3 u_min;\nuniform float u_cellSize;\nuniform mat4 u_viewProj;\nuniform int u_texLength;\nuniform int u_mode;\nuniform int u_c;\n\nattribute float v_id;\n\nvarying vec4 f_col;\n\nivec3 toXYZ(int idx, ivec3 count) {\n    int z = idx / (count.x * count.y);\n    int y = (idx - z * (count.x * count.y)) / count.x;\n    int x = idx - y * count.x - z * (count.x * count.y);\n\n    return ivec3(x,y,z);\n}\n\nint toFlat(ivec3 idx, ivec3 count) {\n    return idx.x + idx.y * count.x + idx.z * count.x * count.y;\n}\n\nivec3 UVtoXYZ(vec2 uv, int texLength, ivec3 count) {\n    ivec2 pIdx = ivec2(floor(float(texLength) * uv));\n    int idx = pIdx.x + pIdx.y * texLength;\n    return toXYZ(idx, count);\n}\n\nvec2 XYZtoUV(ivec3 idx, int texLength, ivec3 count) {\n    int i = toFlat(idx, count);\n    int v = i / texLength;\n    int u = i - v * texLength;\n    return (vec2(u, v) + 0.5) / float(texLength);\n}\n\nvec4 gridAt(sampler2D grid, ivec3 idx, ivec3 count, int texLength) {\n    vec2 uv = XYZtoUV(idx, texLength, count);\n    \n    return texture2D(grid, uv);\n}\n\nfloat gridComponentAt(sampler2D grid, ivec3 idx, ivec3 count, int texLength, int c) {\n    vec2 uv = XYZtoUV(idx, texLength, count);\n    \n    if (c == 0) return texture2D(grid, uv)[0];\n    if (c == 1) return texture2D(grid, uv)[1];\n    if (c == 2) return texture2D(grid, uv)[2];\n    if (c == 3) return texture2D(grid, uv)[3];\n    return 0.0;\n}\n\nbool checkIdx(ivec3 idx, ivec3 count) {\n    return all(greaterThanEqual(idx, ivec3(0,0,0))) && all(lessThan(idx, count));\n}\n\nivec3 clampIdx(ivec3 idx, ivec3 low, ivec3 high) {\n    return ivec3(clamp(vec3(idx), vec3(low), vec3(high)));\n}\n\nvec3 fractionalIndexOf(vec3 pos, vec3 min, float cellSize) {\n    return (pos - min) / cellSize;\n}\n\nivec3 indexOf(vec3 pos, vec3 min, float cellSize) {\n    return ivec3(floor(fractionalIndexOf(pos, min, cellSize)));\n}\n\nvec3 positionOf(ivec3 idx, vec3 min, float cellSize) {\n    return vec3(idx)*cellSize + min;\n}\n\n// Scatter and gather must clamp to the same staggered face lattice.\nvec3 faceIndex(vec3 pos, vec3 min, vec3 offset, ivec3 count, float cellSize) {\n    vec3 fIdx = fractionalIndexOf(pos, min, cellSize) + offset;\n    return clamp(fIdx, vec3(0.0), vec3(count - 1) - ceil(abs(offset)));\n}\n\nvec4 gridInterpolate(sampler2D grid, vec3 pos, vec3 min, vec3 offset, ivec3 count, int texLength, float cellSize) {\n    \n    vec3 fIdx = faceIndex(pos, min, offset, count, cellSize);\n    vec3 l = floor(fIdx);\n    vec3 U = ceil(fIdx);\n\n    vec4 lll = gridAt(grid, ivec3(l.x, l.y, l.z), count, texLength);\n    vec4 llU = gridAt(grid, ivec3(l.x, l.y, U.z), count, texLength);\n    vec4 lUl = gridAt(grid, ivec3(l.x, U.y, l.z), count, texLength);\n    vec4 lUU = gridAt(grid, ivec3(l.x, U.y, U.z), count, texLength);\n    vec4 Ull = gridAt(grid, ivec3(U.x, l.y, l.z), count, texLength);\n    vec4 UlU = gridAt(grid, ivec3(U.x, l.y, U.z), count, texLength);\n    vec4 UUl = gridAt(grid, ivec3(U.x, U.y, l.z), count, texLength);\n    vec4 UUU = gridAt(grid, ivec3(U.x, U.y, U.z), count, texLength);\n\n    vec4 k1 = l.z == U.z ? lll : (U.z - fIdx.z) * lll + (fIdx.z - l.z) * llU;\n    vec4 k2 = l.z == U.z ? lUl : (U.z - fIdx.z) * lUl + (fIdx.z - l.z) * lUU;\n    vec4 k3 = l.z == U.z ? Ull : (U.z - fIdx.z) * Ull + (fIdx.z - l.z) * UlU;\n    vec4 k4 = l.z == U.z ? UUl : (U.z - fIdx.z) * UUl + (fIdx.z - l.z) * UUU;\n\n    vec4 j1 = l.y == U.y ? k1 : (U.y - fIdx.y) * k1 + (fIdx.y - l.y) * k2;\n    vec4 j2 = l.y == U.y ? k3 : (U.y - fIdx.y) * k3 + (fIdx.y - l.y) * k4;\n\n    return l.x == U.x ? j1 : (U.x - fIdx.x) * j1 + (fIdx.x - l.x) * j2;\n}\n\nfloat gridComponentInterpolate(sampler2D grid, vec3 pos, vec3 min, vec3 offset, ivec3 count, int texLength, float cellSize, int c) {\n    \n    vec3 fIdx = faceIndex(pos, min, offset, count, cellSize);\n    vec3 l = floor(fIdx);\n    vec3 U = ceil(fIdx);\n\n    float lll = gridComponentAt(grid, ivec3(l.x, l.y, l.z), count, texLength, c);\n    float llU = gridComponentAt(grid, ivec3(l.x, l.y, U.z), count, texLength, c);\n    float lUl = gridComponentAt(grid, ivec3(l.x, U.y, l.z), count, texLength, c);\n    float lUU = gridComponentAt(grid, ivec3(l.x, U.y, U.z), count, texLength, c);\n    float Ull = gridComponentAt(grid, ivec3(U.x, l.y, l.z), count, texLength, c);\n    float UlU = gridComponentAt(grid, ivec3(U.x, l.y, U.z), count, texLength, c);\n    float UUl = gridComponentAt(grid, ivec3(U.x, U.y, l.z), count, texLength, c);\n    float UUU = gridComponentAt(grid, ivec3(U.x, U.y, U.z), count, texLength, c);\n\n    float k1 = l.z == U.z ? lll : (U.z - fIdx.z) * lll + (fIdx.z - l.z) * llU;\n    float k2 = l.z == U.z ? lUl : (U.z - fIdx.z) * lUl + (fIdx.z - l.z) * lUU;\n    float k3 = l.z == U.z ? Ull : (U.z - fIdx.z) * Ull + (fIdx.z - l.z) * UlU;\n    float k4 = l.z == U.z ? UUl : (U.z - fIdx.z) * UUl + (fIdx.z - l.z) * UUU;\n\n    float j1 = l.y == U.y ? k1 : (U.y - fIdx.y) * k1 + (fIdx.y - l.y) * k2;\n    float j2 = l.y == U.y ? k3 : (U.y - fIdx.y) * k3 + (fIdx.y - l.y) * k4;\n\n    return l.x == U.x ? j1 : (U.x - fIdx.x) * j1 + (fIdx.x - l.x) * j2;\n}\n\nvoid main() {\n\n  ivec3 idx = toXYZ(int(v_id), u_count);\n\n  vec3 pos = positionOf(idx, u_min, u_cellSize) + vec3(0.5,0.5,0.5) * u_cellSize;\n\n  vec4 val = gridAt(u_grid, idx, u_count, u_texLength);\n\n  if (u_mode == 0) {\n    float v2 = val.r - 4.0 * floor(val.r / 4.0);\n    float v1 = v2 - 2.0 * floor(v2 / 2.0);\n\n    f_col = vec4(\n    max(float(v1 >= 1.0), 0.1),\n    max(float(v2 >= 2.0), 0.1),\n    max(float(val.r >= 4.0), 0.1),\n    0.2);\n  } else if (u_mode == 1) {\n    f_col = vec4(10.0*vec3(abs(val)), 0.2);\n  } else if (u_mode == 2) {\n    for (int i = 0; i < 3; ++i) {\n      if (i == u_c) {\n        f_col = vec4(10.0*vec3(abs(val[i])), 0.2);   \n        break;\n      }\n    }\n  }\n\n  vec4 p = u_viewProj * vec4(pos, 1.0);\n  p /= p[3];\n  gl_Position = p;\n\n  gl_PointSize = 10.0;\n\n  if (!checkIdx(idx, u_count - 1)) {\n    gl_PointSize = 0.0;\n    gl_Position = vec4(100,100,0.0,1.0);\n  }\n}"
 
-/***/ },
-/* 24 */
-/***/ function(module, exports) {
+/***/ }),
+/* 15 */
+/***/ (function(module, exports) {
 
 	module.exports = "\nprecision highp float;\n\nvarying vec4 f_col;\n\nvoid main() {\n  gl_FragColor = f_col;\n}"
 
-/***/ },
-/* 25 */
-/***/ function(module, exports) {
+/***/ }),
+/* 16 */
+/***/ (function(module, exports) {
 
-	module.exports = "\nuniform sampler2D u_grid;\nuniform vec3 u_direction;\nuniform vec3 u_min;\nuniform ivec3 u_count;\nuniform float u_cellSize;\nuniform mat4 u_viewProj;\nuniform int u_texLength;\nuniform int u_g;\n\nattribute float v_id;\n\nvarying vec3 f_col;\n\nivec3 toXYZ(int idx, ivec3 count) {\n    int z = idx / (count.x * count.y);\n    int y = (idx - z * (count.x * count.y)) / count.x;\n    int x = idx - y * count.x - z * (count.x * count.y);\n\n    return ivec3(x,y,z);\n}\n\nint toFlat(ivec3 idx, ivec3 count) {\n    return idx.x + idx.y * count.x + idx.z * count.x * count.y;\n}\n\nivec3 UVtoXYZ(vec2 uv, int texLength, ivec3 count) {\n    ivec2 pIdx = ivec2(floor(float(texLength) * uv));\n    int idx = pIdx.x + pIdx.y * texLength;\n    return toXYZ(idx, count);\n}\n\nvec2 XYZtoUV(ivec3 idx, int texLength, ivec3 count) {\n    int i = toFlat(idx, count);\n    int v = i / texLength;\n    int u = i - v * texLength;\n    return (vec2(u, v) + 0.01) / float(texLength);\n}\n\nvec4 gridAt(sampler2D grid, ivec3 idx, ivec3 count, int texLength) {\n    vec2 uv = XYZtoUV(idx, texLength, count);\n    \n    return texture2D(grid, uv);\n}\n\nfloat gridComponentAt(sampler2D grid, ivec3 idx, ivec3 count, int texLength, int c) {\n    vec2 uv = XYZtoUV(idx, texLength, count);\n    \n    if (c == 0) return texture2D(grid, uv)[0];\n    if (c == 1) return texture2D(grid, uv)[1];\n    if (c == 2) return texture2D(grid, uv)[2];\n    if (c == 3) return texture2D(grid, uv)[3];\n    return 0.0;\n}\n\nbool checkIdx(ivec3 idx, ivec3 count) {\n    return all(greaterThanEqual(idx, ivec3(0,0,0))) && all(lessThan(idx, count));\n}\n\nivec3 clampIdx(ivec3 idx, ivec3 low, ivec3 high) {\n    return ivec3(clamp(vec3(idx), vec3(low), vec3(high)));\n}\n\nvec3 fractionalIndexOf(vec3 pos, vec3 min, float cellSize) {\n    return (pos - min) / cellSize;\n}\n\nivec3 indexOf(vec3 pos, vec3 min, float cellSize) {\n    return ivec3(floor(fractionalIndexOf(pos, min, cellSize)));\n}\n\nvec3 positionOf(ivec3 idx, vec3 min, float cellSize) {\n    return vec3(idx)*cellSize + min;\n}\n\nvec4 gridInterpolate(sampler2D grid, vec3 pos, vec3 min, vec3 offset, ivec3 count, int texLength, float cellSize) {\n    \n    vec3 fIdx = fractionalIndexOf(pos, min, cellSize) + offset;\n    fIdx = clamp(fIdx, vec3(0,0,0), fIdx);\n    vec3 l = clamp(floor(fIdx), vec3(0,0,0), vec3(count - 1));\n    vec3 U = clamp(ceil(fIdx), vec3(0,0,0), vec3(count - 1));\n\n    vec4 lll = gridAt(grid, ivec3(l.x, l.y, l.z), count, texLength);\n    vec4 llU = gridAt(grid, ivec3(l.x, l.y, U.z), count, texLength);\n    vec4 lUl = gridAt(grid, ivec3(l.x, U.y, l.z), count, texLength);\n    vec4 lUU = gridAt(grid, ivec3(l.x, U.y, U.z), count, texLength);\n    vec4 Ull = gridAt(grid, ivec3(U.x, l.y, l.z), count, texLength);\n    vec4 UlU = gridAt(grid, ivec3(U.x, l.y, U.z), count, texLength);\n    vec4 UUl = gridAt(grid, ivec3(U.x, U.y, l.z), count, texLength);\n    vec4 UUU = gridAt(grid, ivec3(U.x, U.y, U.z), count, texLength);\n\n    vec4 k1 = l.z == U.z ? lll : (U.z - fIdx.z) * lll + (fIdx.z - l.z) * llU;\n    vec4 k2 = l.z == U.z ? lUl : (U.z - fIdx.z) * lUl + (fIdx.z - l.z) * lUU;\n    vec4 k3 = l.z == U.z ? Ull : (U.z - fIdx.z) * Ull + (fIdx.z - l.z) * UlU;\n    vec4 k4 = l.z == U.z ? UUl : (U.z - fIdx.z) * UUl + (fIdx.z - l.z) * UUU;\n\n    vec4 j1 = l.y == U.y ? k1 : (U.y - fIdx.y) * k1 + (fIdx.y - l.y) * k2;\n    vec4 j2 = l.y == U.y ? k3 : (U.y - fIdx.y) * k3 + (fIdx.y - l.y) * k4;\n\n    return l.x == U.x ? j1 : (U.x - fIdx.x) * j1 + (fIdx.x - l.x) * j2;\n}\n\nfloat gridComponentInterpolate(sampler2D grid, vec3 pos, vec3 min, vec3 offset, ivec3 count, int texLength, float cellSize, int c) {\n    \n    vec3 fIdx = fractionalIndexOf(pos, min, cellSize) + offset;\n    fIdx = clamp(fIdx, vec3(0,0,0), fIdx);\n    vec3 l = clamp(floor(fIdx), vec3(0,0,0), vec3(count - 1));\n    vec3 U = clamp(ceil(fIdx), vec3(0,0,0), vec3(count - 1));\n\n    float lll = gridComponentAt(grid, ivec3(l.x, l.y, l.z), count, texLength, c);\n    float llU = gridComponentAt(grid, ivec3(l.x, l.y, U.z), count, texLength, c);\n    float lUl = gridComponentAt(grid, ivec3(l.x, U.y, l.z), count, texLength, c);\n    float lUU = gridComponentAt(grid, ivec3(l.x, U.y, U.z), count, texLength, c);\n    float Ull = gridComponentAt(grid, ivec3(U.x, l.y, l.z), count, texLength, c);\n    float UlU = gridComponentAt(grid, ivec3(U.x, l.y, U.z), count, texLength, c);\n    float UUl = gridComponentAt(grid, ivec3(U.x, U.y, l.z), count, texLength, c);\n    float UUU = gridComponentAt(grid, ivec3(U.x, U.y, U.z), count, texLength, c);\n\n    float k1 = l.z == U.z ? lll : (U.z - fIdx.z) * lll + (fIdx.z - l.z) * llU;\n    float k2 = l.z == U.z ? lUl : (U.z - fIdx.z) * lUl + (fIdx.z - l.z) * lUU;\n    float k3 = l.z == U.z ? Ull : (U.z - fIdx.z) * Ull + (fIdx.z - l.z) * UlU;\n    float k4 = l.z == U.z ? UUl : (U.z - fIdx.z) * UUl + (fIdx.z - l.z) * UUU;\n\n    float j1 = l.y == U.y ? k1 : (U.y - fIdx.y) * k1 + (fIdx.y - l.y) * k2;\n    float j2 = l.y == U.y ? k3 : (U.y - fIdx.y) * k3 + (fIdx.y - l.y) * k4;\n\n    return l.x == U.x ? j1 : (U.x - fIdx.x) * j1 + (fIdx.x - l.x) * j2;\n}\n\nvoid main() {\n\n  int idx = int(v_id / 2.0);\n\n  vec3 pos;\n\n  float scale = 0.05;\n  ivec3 xyz = toXYZ(idx, u_count);\n  if (u_g == 0) {\n    pos = positionOf(xyz, u_min, u_cellSize) + vec3(0,0.5,0.5) * u_cellSize;\n\n    if (v_id / 2.0 > floor(v_id / 2.0)) {\n      pos += scale * vec3(1,0,0) * gridComponentAt(u_grid, xyz, u_count, u_texLength, 0);\n    }\n  } else if (u_g == 1) {\n    pos = positionOf(xyz, u_min, u_cellSize) + vec3(0.5,0,0.5) * u_cellSize;\n\n    if (v_id / 2.0 > floor(v_id / 2.0)) {\n      pos += scale * vec3(0,1,0) * gridComponentAt(u_grid, xyz, u_count, u_texLength, 1);\n    }\n  } else if (u_g == 2) {\n    pos = positionOf(xyz, u_min, u_cellSize) + vec3(0.5,0.5,0) * u_cellSize;\n\n    if (v_id / 2.0 > floor(v_id / 2.0)) {\n      pos += scale * vec3(0,0,1) * gridComponentAt(u_grid, xyz, u_count, u_texLength, 2);\n    }\n  }\n\n  f_col = u_direction;\n\n  vec4 p = u_viewProj * vec4(pos, 1.0);\n  p /= p[3];\n  gl_Position = p;\n\n  gl_PointSize = 1.0;\n}"
+	module.exports = "\nuniform sampler2D u_grid;\nuniform vec3 u_direction;\nuniform vec3 u_min;\nuniform ivec3 u_count;\nuniform float u_cellSize;\nuniform mat4 u_viewProj;\nuniform int u_texLength;\nuniform int u_g;\n\nattribute float v_id;\n\nvarying vec3 f_col;\n\nivec3 toXYZ(int idx, ivec3 count) {\n    int z = idx / (count.x * count.y);\n    int y = (idx - z * (count.x * count.y)) / count.x;\n    int x = idx - y * count.x - z * (count.x * count.y);\n\n    return ivec3(x,y,z);\n}\n\nint toFlat(ivec3 idx, ivec3 count) {\n    return idx.x + idx.y * count.x + idx.z * count.x * count.y;\n}\n\nivec3 UVtoXYZ(vec2 uv, int texLength, ivec3 count) {\n    ivec2 pIdx = ivec2(floor(float(texLength) * uv));\n    int idx = pIdx.x + pIdx.y * texLength;\n    return toXYZ(idx, count);\n}\n\nvec2 XYZtoUV(ivec3 idx, int texLength, ivec3 count) {\n    int i = toFlat(idx, count);\n    int v = i / texLength;\n    int u = i - v * texLength;\n    return (vec2(u, v) + 0.5) / float(texLength);\n}\n\nvec4 gridAt(sampler2D grid, ivec3 idx, ivec3 count, int texLength) {\n    vec2 uv = XYZtoUV(idx, texLength, count);\n    \n    return texture2D(grid, uv);\n}\n\nfloat gridComponentAt(sampler2D grid, ivec3 idx, ivec3 count, int texLength, int c) {\n    vec2 uv = XYZtoUV(idx, texLength, count);\n    \n    if (c == 0) return texture2D(grid, uv)[0];\n    if (c == 1) return texture2D(grid, uv)[1];\n    if (c == 2) return texture2D(grid, uv)[2];\n    if (c == 3) return texture2D(grid, uv)[3];\n    return 0.0;\n}\n\nbool checkIdx(ivec3 idx, ivec3 count) {\n    return all(greaterThanEqual(idx, ivec3(0,0,0))) && all(lessThan(idx, count));\n}\n\nivec3 clampIdx(ivec3 idx, ivec3 low, ivec3 high) {\n    return ivec3(clamp(vec3(idx), vec3(low), vec3(high)));\n}\n\nvec3 fractionalIndexOf(vec3 pos, vec3 min, float cellSize) {\n    return (pos - min) / cellSize;\n}\n\nivec3 indexOf(vec3 pos, vec3 min, float cellSize) {\n    return ivec3(floor(fractionalIndexOf(pos, min, cellSize)));\n}\n\nvec3 positionOf(ivec3 idx, vec3 min, float cellSize) {\n    return vec3(idx)*cellSize + min;\n}\n\n// Scatter and gather must clamp to the same staggered face lattice.\nvec3 faceIndex(vec3 pos, vec3 min, vec3 offset, ivec3 count, float cellSize) {\n    vec3 fIdx = fractionalIndexOf(pos, min, cellSize) + offset;\n    return clamp(fIdx, vec3(0.0), vec3(count - 1) - ceil(abs(offset)));\n}\n\nvec4 gridInterpolate(sampler2D grid, vec3 pos, vec3 min, vec3 offset, ivec3 count, int texLength, float cellSize) {\n    \n    vec3 fIdx = faceIndex(pos, min, offset, count, cellSize);\n    vec3 l = floor(fIdx);\n    vec3 U = ceil(fIdx);\n\n    vec4 lll = gridAt(grid, ivec3(l.x, l.y, l.z), count, texLength);\n    vec4 llU = gridAt(grid, ivec3(l.x, l.y, U.z), count, texLength);\n    vec4 lUl = gridAt(grid, ivec3(l.x, U.y, l.z), count, texLength);\n    vec4 lUU = gridAt(grid, ivec3(l.x, U.y, U.z), count, texLength);\n    vec4 Ull = gridAt(grid, ivec3(U.x, l.y, l.z), count, texLength);\n    vec4 UlU = gridAt(grid, ivec3(U.x, l.y, U.z), count, texLength);\n    vec4 UUl = gridAt(grid, ivec3(U.x, U.y, l.z), count, texLength);\n    vec4 UUU = gridAt(grid, ivec3(U.x, U.y, U.z), count, texLength);\n\n    vec4 k1 = l.z == U.z ? lll : (U.z - fIdx.z) * lll + (fIdx.z - l.z) * llU;\n    vec4 k2 = l.z == U.z ? lUl : (U.z - fIdx.z) * lUl + (fIdx.z - l.z) * lUU;\n    vec4 k3 = l.z == U.z ? Ull : (U.z - fIdx.z) * Ull + (fIdx.z - l.z) * UlU;\n    vec4 k4 = l.z == U.z ? UUl : (U.z - fIdx.z) * UUl + (fIdx.z - l.z) * UUU;\n\n    vec4 j1 = l.y == U.y ? k1 : (U.y - fIdx.y) * k1 + (fIdx.y - l.y) * k2;\n    vec4 j2 = l.y == U.y ? k3 : (U.y - fIdx.y) * k3 + (fIdx.y - l.y) * k4;\n\n    return l.x == U.x ? j1 : (U.x - fIdx.x) * j1 + (fIdx.x - l.x) * j2;\n}\n\nfloat gridComponentInterpolate(sampler2D grid, vec3 pos, vec3 min, vec3 offset, ivec3 count, int texLength, float cellSize, int c) {\n    \n    vec3 fIdx = faceIndex(pos, min, offset, count, cellSize);\n    vec3 l = floor(fIdx);\n    vec3 U = ceil(fIdx);\n\n    float lll = gridComponentAt(grid, ivec3(l.x, l.y, l.z), count, texLength, c);\n    float llU = gridComponentAt(grid, ivec3(l.x, l.y, U.z), count, texLength, c);\n    float lUl = gridComponentAt(grid, ivec3(l.x, U.y, l.z), count, texLength, c);\n    float lUU = gridComponentAt(grid, ivec3(l.x, U.y, U.z), count, texLength, c);\n    float Ull = gridComponentAt(grid, ivec3(U.x, l.y, l.z), count, texLength, c);\n    float UlU = gridComponentAt(grid, ivec3(U.x, l.y, U.z), count, texLength, c);\n    float UUl = gridComponentAt(grid, ivec3(U.x, U.y, l.z), count, texLength, c);\n    float UUU = gridComponentAt(grid, ivec3(U.x, U.y, U.z), count, texLength, c);\n\n    float k1 = l.z == U.z ? lll : (U.z - fIdx.z) * lll + (fIdx.z - l.z) * llU;\n    float k2 = l.z == U.z ? lUl : (U.z - fIdx.z) * lUl + (fIdx.z - l.z) * lUU;\n    float k3 = l.z == U.z ? Ull : (U.z - fIdx.z) * Ull + (fIdx.z - l.z) * UlU;\n    float k4 = l.z == U.z ? UUl : (U.z - fIdx.z) * UUl + (fIdx.z - l.z) * UUU;\n\n    float j1 = l.y == U.y ? k1 : (U.y - fIdx.y) * k1 + (fIdx.y - l.y) * k2;\n    float j2 = l.y == U.y ? k3 : (U.y - fIdx.y) * k3 + (fIdx.y - l.y) * k4;\n\n    return l.x == U.x ? j1 : (U.x - fIdx.x) * j1 + (fIdx.x - l.x) * j2;\n}\n\nvoid main() {\n\n  int idx = int(v_id / 2.0);\n\n  vec3 pos;\n\n  float scale = 0.05;\n  ivec3 xyz = toXYZ(idx, u_count);\n  if (u_g == 0) {\n    pos = positionOf(xyz, u_min, u_cellSize) + vec3(0,0.5,0.5) * u_cellSize;\n\n    if (v_id / 2.0 > floor(v_id / 2.0)) {\n      pos += scale * vec3(1,0,0) * gridComponentAt(u_grid, xyz, u_count, u_texLength, 0);\n    }\n  } else if (u_g == 1) {\n    pos = positionOf(xyz, u_min, u_cellSize) + vec3(0.5,0,0.5) * u_cellSize;\n\n    if (v_id / 2.0 > floor(v_id / 2.0)) {\n      pos += scale * vec3(0,1,0) * gridComponentAt(u_grid, xyz, u_count, u_texLength, 1);\n    }\n  } else if (u_g == 2) {\n    pos = positionOf(xyz, u_min, u_cellSize) + vec3(0.5,0.5,0) * u_cellSize;\n\n    if (v_id / 2.0 > floor(v_id / 2.0)) {\n      pos += scale * vec3(0,0,1) * gridComponentAt(u_grid, xyz, u_count, u_texLength, 2);\n    }\n  }\n\n  f_col = u_direction;\n\n  vec4 p = u_viewProj * vec4(pos, 1.0);\n  p /= p[3];\n  gl_Position = p;\n\n  gl_PointSize = 1.0;\n}"
 
-/***/ },
-/* 26 */
-/***/ function(module, exports) {
+/***/ }),
+/* 17 */
+/***/ (function(module, exports) {
 
 	module.exports = "\nprecision highp float;\n\nvarying vec3 f_col;\n\nvoid main() {\n  gl_FragColor = vec4(f_col, 1.0);\n}"
 
-/***/ },
-/* 27 */
-/***/ function(module, exports, __webpack_require__) {
+/***/ }),
+/* 18 */
+/***/ (function(module, exports, __webpack_require__) {
 
 	'use strict';
 	
@@ -51228,44 +44724,19 @@
 	
 	    function Sim(grid, particles, solverSteps) {
 	
-	        var clearGridVelocity = function () {
-	            var prog = gl.createProgram();
-	
-	            var vs = getShader(__webpack_require__(28), gl.VERTEX_SHADER);
-	            var fs = getShader(__webpack_require__(29), gl.FRAGMENT_SHADER);
-	            addShaders(prog, [vs, fs]);
-	
-	            var v_pos = gl.getAttribLocation(prog, "v_pos");
-	
-	            return function () {
-	                gl.viewport(0, 0, grid.textureLength, grid.textureLength);
-	
-	                gl.bindFramebuffer(gl.FRAMEBUFFER, grid.A.fbo);
-	                gl.clear(gl.COLOR_BUFFER_BIT);
-	
-	                gl.bindFramebuffer(gl.FRAMEBUFFER, grid.B.fbo);
-	                gl.clear(gl.COLOR_BUFFER_BIT);
-	
-	                gl.bindFramebuffer(gl.FRAMEBUFFER, grid.old.fbo);
-	                gl.clear(gl.COLOR_BUFFER_BIT);
-	            };
-	        }();
-	
 	        var projectToGrid = function () {
 	            var prog = gl.createProgram();
 	
-	            var vs = getShader(__webpack_require__(30), gl.VERTEX_SHADER);
-	            var fs = getShader(__webpack_require__(31), gl.FRAGMENT_SHADER);
+	            var vs = getShader(__webpack_require__(19), gl.VERTEX_SHADER);
+	            var fs = getShader(__webpack_require__(20), gl.FRAGMENT_SHADER);
 	            addShaders(prog, [vs, fs]);
 	
 	            var u_min = gl.getUniformLocation(prog, "u_min");
-	            var u_offset = gl.getUniformLocation(prog, "u_offset");
 	            var u_count = gl.getUniformLocation(prog, "u_count");
 	            var u_goffset = gl.getUniformLocation(prog, "u_goffset");
 	            var u_cellSize = gl.getUniformLocation(prog, "u_cellSize");
 	            var u_texLength = gl.getUniformLocation(prog, "u_texLength");
 	            var u_g = gl.getUniformLocation(prog, "u_g");
-	            var u_weights = gl.getUniformLocation(prog, "u_weights");
 	
 	            var v_id = gl.getAttribLocation(prog, "v_id");
 	            var u_particles = gl.getUniformLocation(prog, "u_particles");
@@ -51273,26 +44744,21 @@
 	
 	            var progAvg = gl.createProgram();
 	
-	            var vsAvg = getShader(__webpack_require__(28), gl.VERTEX_SHADER);
-	            var fsAvg = getShader(__webpack_require__(32), gl.FRAGMENT_SHADER);
+	            var vsAvg = getShader(__webpack_require__(21), gl.VERTEX_SHADER);
+	            var fsAvg = getShader(__webpack_require__(22), gl.FRAGMENT_SHADER);
 	            addShaders(progAvg, [vsAvg, fsAvg]);
 	
 	            var v_pos = gl.getAttribLocation(progAvg, "v_pos");
-	            var gU_old = gl.getUniformLocation(progAvg, "gU_old");
-	            var u_counts = gl.getUniformLocation(progAvg, "u_counts");
-	
-	            var counts = {
-	                tex: gl.createTexture(),
-	                fbo: gl.createFramebuffer()
-	            };
-	
-	            setupFramebufferTexture(counts.tex, counts.fbo, grid.textureLength, grid.textureLength, null);
+	            var sums = ['u_sumX', 'u_sumY', 'u_sumZ'].map(function (name) {
+	                return gl.getUniformLocation(progAvg, name);
+	            });
+	            var scratch = { tex: gl.createTexture(), fbo: gl.createFramebuffer() };
+	            setupFramebufferTexture(scratch.tex, scratch.fbo, grid.textureLength, grid.textureLength, null);
 	
 	            return function () {
-	
-	                gl.bindFramebuffer(gl.FRAMEBUFFER, counts.fbo);
-	                gl.clear(gl.COLOR_BUFFER_BIT);
-	
+	                // Each component packs (sum(w*v), sum(w)) in one pass. The old
+	                // velocity texture is free until copyGrid snapshots the result.
+	                var targets = [grid.B, scratch, grid.old];
 	                gl.useProgram(prog);
 	
 	                gl.activeTexture(gl.TEXTURE0);
@@ -51310,78 +44776,45 @@
 	                gl.enableVertexAttribArray(v_id);
 	                gl.vertexAttribPointer(v_id, 1, gl.FLOAT, false, 0, 0);
 	
-	                gl.bindFramebuffer(gl.FRAMEBUFFER, grid.B.fbo);
 	                gl.viewport(0, 0, grid.textureLength, grid.textureLength);
-	
 	                gl.enable(gl.BLEND);
 	                gl.blendFunc(gl.ONE, gl.ONE);
-	                gl.uniform1i(u_weights, 0);
 	                for (var g = 0; g < 3; ++g) {
+	                    gl.bindFramebuffer(gl.FRAMEBUFFER, targets[g].fbo);
+	                    gl.clear(gl.COLOR_BUFFER_BIT);
 	                    gl.uniform1i(u_g, g);
-	                    var r = 1;
-	                    for (var i = -r; i <= r; ++i) {
-	                        for (var j = -r; j <= r; ++j) {
-	                            for (var k = -r; k <= r; ++k) {
+	                    for (var i = 0; i <= 1; ++i) {
+	                        for (var j = 0; j <= 1; ++j) {
+	                            for (var k = 0; k <= 1; ++k) {
 	                                gl.uniform3i(u_goffset, i, j, k);
 	                                gl.drawArrays(gl.POINTS, 0, particles.length);
 	                            }
 	                        }
 	                    }
 	                }
-	
-	                gl.bindFramebuffer(gl.FRAMEBUFFER, counts.fbo);
-	                gl.uniform1i(u_weights, 1);
-	                for (var _g = 0; _g < 3; ++_g) {
-	                    gl.uniform1i(u_g, _g);
-	                    var r = 1;
-	                    for (var _i = -r; _i <= r; ++_i) {
-	                        for (var _j = -r; _j <= r; ++_j) {
-	                            for (var _k = -r; _k <= r; ++_k) {
-	                                gl.uniform3i(u_goffset, _i, _j, _k);
-	                                gl.drawArrays(gl.POINTS, 0, particles.length);
-	                            }
-	                        }
-	                    }
-	                }
-	
 	                gl.disable(gl.BLEND);
-	
 	                gl.disableVertexAttribArray(v_id);
 	
-	                grid.swap();
-	
 	                gl.useProgram(progAvg);
-	
-	                gl.activeTexture(gl.TEXTURE0);
-	                gl.bindTexture(gl.TEXTURE_2D, grid.A.tex);
-	                gl.uniform1i(gU_old, 0);
-	
-	                gl.activeTexture(gl.TEXTURE1);
-	                gl.bindTexture(gl.TEXTURE_2D, counts.tex);
-	                gl.uniform1i(u_counts, 1);
-	
-	                gl.enableVertexAttribArray(v_pos);
-	
+	                gl.bindFramebuffer(gl.FRAMEBUFFER, grid.A.fbo);
+	                for (var _g = 0; _g < 3; ++_g) {
+	                    gl.activeTexture(gl.TEXTURE0 + _g);
+	                    gl.bindTexture(gl.TEXTURE_2D, targets[_g].tex);
+	                    gl.uniform1i(sums[_g], _g);
+	                }
 	                gl.bindBuffer(gl.ARRAY_BUFFER, quad_vbo);
-	
 	                gl.enableVertexAttribArray(v_pos);
 	                gl.vertexAttribPointer(v_pos, 2, gl.FLOAT, false, 0, 0);
-	
-	                gl.bindFramebuffer(gl.FRAMEBUFFER, grid.B.fbo);
-	                gl.viewport(0, 0, grid.textureLength, grid.textureLength);
 	                gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-	
 	                gl.disableVertexAttribArray(v_pos);
-	
-	                grid.swap();
 	            };
 	        }();
 	
 	        var copyGrid = function () {
 	            var prog = gl.createProgram();
 	
-	            var vs = getShader(__webpack_require__(28), gl.VERTEX_SHADER);
-	            var fs = getShader(__webpack_require__(33), gl.FRAGMENT_SHADER);
+	            var vs = getShader(__webpack_require__(21), gl.VERTEX_SHADER);
+	            var fs = getShader(__webpack_require__(23), gl.FRAGMENT_SHADER);
 	            addShaders(prog, [vs, fs]);
 	
 	            var v_pos = gl.getAttribLocation(prog, "v_pos");
@@ -51410,8 +44843,8 @@
 	        var gravityUpdate = function () {
 	            var prog = gl.createProgram();
 	
-	            var vs = getShader(__webpack_require__(28), gl.VERTEX_SHADER);
-	            var fs = getShader(__webpack_require__(34), gl.FRAGMENT_SHADER);
+	            var vs = getShader(__webpack_require__(21), gl.VERTEX_SHADER);
+	            var fs = getShader(__webpack_require__(24), gl.FRAGMENT_SHADER);
 	            addShaders(prog, [vs, fs]);
 	
 	            var v_pos = gl.getAttribLocation(prog, "v_pos");
@@ -51456,41 +44889,18 @@
 	        var markCells = function () {
 	            var prog = gl.createProgram();
 	
-	            var vs = getShader(__webpack_require__(35), gl.VERTEX_SHADER);
-	            var fs = getShader(__webpack_require__(36), gl.FRAGMENT_SHADER);
+	            var vs = getShader(__webpack_require__(25), gl.VERTEX_SHADER);
+	            var fs = getShader(__webpack_require__(26), gl.FRAGMENT_SHADER);
 	            addShaders(prog, [vs, fs]);
 	
 	            var u_min = gl.getUniformLocation(prog, "u_min");
 	            var u_count = gl.getUniformLocation(prog, "u_count");
 	            var u_cellSize = gl.getUniformLocation(prog, "u_cellSize");
 	            var u_texLength = gl.getUniformLocation(prog, "u_texLength");
-	            var u_near = gl.getUniformLocation(prog, "u_near");
-	
 	            var u_particles = gl.getUniformLocation(prog, "u_particles");
 	            var u_particleTexLength = gl.getUniformLocation(prog, "u_particleTexLength");
 	
 	            var v_id = gl.getAttribLocation(prog, "v_id");
-	
-	            var prog2 = gl.createProgram();
-	
-	            var vs2 = getShader(__webpack_require__(28), gl.VERTEX_SHADER);
-	            var fs2 = getShader(__webpack_require__(37), gl.FRAGMENT_SHADER);
-	            addShaders(prog2, [vs2, fs2]);
-	
-	            var v_pos = gl.getAttribLocation(prog2, "v_pos");
-	            var u_texLength2 = gl.getUniformLocation(prog2, "u_texLength");
-	            var u_count2 = gl.getUniformLocation(prog2, "u_count");
-	            var u_cellSize2 = gl.getUniformLocation(prog2, "u_cellSize");
-	
-	            var pointCount = 6 * particles.length;
-	            var pointBuffer = gl.createBuffer();
-	            gl.bindBuffer(gl.ARRAY_BUFFER, pointBuffer);
-	            var data = new Float32Array(pointCount);
-	            for (var i = 0; i < pointCount; ++i) {
-	                data[i] = i;
-	            }
-	            gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
-	            gl.bindBuffer(gl.ARRAY_BUFFER, null);
 	
 	            return function () {
 	                gl.useProgram(prog);
@@ -51509,45 +44919,24 @@
 	                gl.uniform3fv(u_min, grid.min);
 	                gl.uniform3i(u_count, grid.count[0], grid.count[1], grid.count[2]);
 	
-	                gl.bindBuffer(gl.ARRAY_BUFFER, pointBuffer);
+	                // A pressure row belongs only to a cell containing a particle.
+	                gl.bindBuffer(gl.ARRAY_BUFFER, particles.ids);
 	                gl.enableVertexAttribArray(v_id);
 	                gl.vertexAttribPointer(v_id, 1, gl.FLOAT, false, 0, 0);
-	
-	                gl.uniform1i(u_near, 1);
-	                gl.drawArrays(gl.POINTS, 0, pointCount);
-	                gl.uniform1i(u_near, 0);
 	                gl.drawArrays(gl.POINTS, 0, particles.length);
-	
 	                gl.disableVertexAttribArray(v_id);
-	
-	                gl.useProgram(prog2);
-	
-	                gl.uniform1i(u_texLength2, grid.textureLength);
-	                gl.uniform3i(u_count2, grid.count[0], grid.count[1], grid.count[2]);
-	                gl.uniform1f(u_cellSize2, grid.cellSize);
-	
-	                gl.bindBuffer(gl.ARRAY_BUFFER, quad_vbo);
-	                gl.enableVertexAttribArray(v_pos);
-	                gl.vertexAttribPointer(v_pos, 2, gl.FLOAT, false, 0, 0);
-	
-	                gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-	
-	                gl.disableVertexAttribArray(v_pos);
 	            };
 	        }();
 	
 	        var enforceBoundary = function () {
 	            var prog = gl.createProgram();
 	
-	            var vs = getShader(__webpack_require__(28), gl.VERTEX_SHADER);
-	            var fs = getShader(__webpack_require__(38), gl.FRAGMENT_SHADER);
+	            var vs = getShader(__webpack_require__(21), gl.VERTEX_SHADER);
+	            var fs = getShader(__webpack_require__(27), gl.FRAGMENT_SHADER);
 	            addShaders(prog, [vs, fs]);
 	
 	            var v_pos = gl.getAttribLocation(prog, "v_pos");
 	            var u_texLength = gl.getUniformLocation(prog, "u_texLength");
-	            var u_min = gl.getUniformLocation(prog, "u_min");
-	            var u_max = gl.getUniformLocation(prog, "u_max");
-	            var u_cellSize = gl.getUniformLocation(prog, "u_cellSize");
 	            var u_grid = gl.getUniformLocation(prog, "u_grid");
 	            var u_types = gl.getUniformLocation(prog, "u_types");
 	            var u_count = gl.getUniformLocation(prog, "u_count");
@@ -51564,9 +44953,6 @@
 	                gl.uniform1i(u_types, 1);
 	
 	                gl.uniform1i(u_texLength, grid.textureLength);
-	                gl.uniform3fv(u_min, grid.min);
-	                gl.uniform3fv(u_max, grid.max);
-	                gl.uniform1f(u_cellSize, grid.cellSize);
 	                gl.uniform3i(u_count, grid.count[0], grid.count[1], grid.count[2]);
 	
 	                gl.bindFramebuffer(gl.FRAMEBUFFER, grid.B.fbo);
@@ -51592,71 +44978,13 @@
 	                fbo: gl.createFramebuffer()
 	            };
 	
-	            var tempTex2 = {
-	                tex: gl.createTexture(),
-	                fbo: gl.createFramebuffer()
-	            };
-	
 	            setupFramebufferTexture(tempTex.tex, tempTex.fbo, 2, 2, null);
-	            setupFramebufferTexture(tempTex2.tex, tempTex2.fbo, 2, 2, null);
-	
-	            var q1 = {
-	                tex: gl.createTexture(),
-	                fbo: gl.createFramebuffer()
-	            };
-	
-	            var q2 = {
-	                tex: gl.createTexture(),
-	                fbo: gl.createFramebuffer()
-	            };
-	
-	            setupFramebufferTexture(q1.tex, q1.fbo, grid.textureLength, grid.textureLength, null);
-	            setupFramebufferTexture(q2.tex, q2.fbo, grid.textureLength, grid.textureLength, null);
-	
-	            var alpha;
-	            var beta;
-	
-	            var clearMatrices = function () {
-	                return function () {
-	                    gl.clearColor(0, 0, 0, 0);
-	
-	                    gl.bindFramebuffer(gl.FRAMEBUFFER, grid.P.fbo);
-	                    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-	
-	                    gl.bindFramebuffer(gl.FRAMEBUFFER, grid.div.fbo);
-	                    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-	
-	                    gl.bindFramebuffer(gl.FRAMEBUFFER, grid.MIC1.fbo);
-	                    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-	
-	                    gl.bindFramebuffer(gl.FRAMEBUFFER, grid.MIC2.fbo);
-	                    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-	
-	                    gl.bindFramebuffer(gl.FRAMEBUFFER, grid.PCG1.fbo);
-	                    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-	
-	                    gl.bindFramebuffer(gl.FRAMEBUFFER, grid.PCG2.fbo);
-	                    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-	
-	                    gl.bindFramebuffer(gl.FRAMEBUFFER, tempTex.fbo);
-	                    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-	
-	                    gl.bindFramebuffer(gl.FRAMEBUFFER, tempTex2.fbo);
-	                    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-	
-	                    gl.bindFramebuffer(gl.FRAMEBUFFER, q1.fbo);
-	                    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-	
-	                    gl.bindFramebuffer(gl.FRAMEBUFFER, q2.fbo);
-	                    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-	                };
-	            }();
 	
 	            var buildA = function () {
 	                var prog = gl.createProgram();
 	
-	                var vs = getShader(__webpack_require__(28), gl.VERTEX_SHADER);
-	                var fs = getShader(__webpack_require__(39), gl.FRAGMENT_SHADER);
+	                var vs = getShader(__webpack_require__(21), gl.VERTEX_SHADER);
+	                var fs = getShader(__webpack_require__(28), gl.FRAGMENT_SHADER);
 	                addShaders(prog, [vs, fs]);
 	
 	                var u_count = gl.getUniformLocation(prog, "u_count");
@@ -51690,63 +45018,11 @@
 	                };
 	            }();
 	
-	            var setupA = function () {
-	                var prog = gl.createProgram();
-	
-	                var vs = getShader(__webpack_require__(40), gl.VERTEX_SHADER);
-	                var fs = getShader(__webpack_require__(41), gl.FRAGMENT_SHADER);
-	                addShaders(prog, [vs, fs]);
-	
-	                var u_count = gl.getUniformLocation(prog, "u_count");
-	                var u_types = gl.getUniformLocation(prog, "u_types");
-	                var u_texLength = gl.getUniformLocation(prog, "u_texLength");
-	                var u_scale = gl.getUniformLocation(prog, "u_scale");
-	                var v_id = gl.getAttribLocation(prog, "v_id");
-	
-	                var pointCount = 6 * grid.count[0] * grid.count[1] * grid.count[2];
-	                var pointBuffer = gl.createBuffer();
-	                gl.bindBuffer(gl.ARRAY_BUFFER, pointBuffer);
-	                var data = new Float32Array(pointCount);
-	                for (var i = 0; i < pointCount; ++i) {
-	                    data[i] = i;
-	                }
-	                gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
-	                gl.bindBuffer(gl.ARRAY_BUFFER, null);
-	
-	                return function (t) {
-	                    gl.useProgram(prog);
-	
-	                    gl.activeTexture(gl.TEXTURE0);
-	                    gl.bindTexture(gl.TEXTURE_2D, grid.T.tex);
-	                    gl.uniform1i(u_types, 0);
-	                    gl.uniform1i(u_texLength, grid.textureLength);
-	                    gl.uniform3i(u_count, grid.count[0], grid.count[1], grid.count[2]);
-	                    // gl.uniform1f(u_scale, 1.0 / (1*grid.cellSize*grid.cellSize))
-	                    gl.uniform1f(u_scale, 1.0);
-	                    // gl.uniform1f(u_scale, 1.0 / (1*grid.cellSize*grid.cellSize))
-	
-	                    gl.bindFramebuffer(gl.FRAMEBUFFER, grid.P.fbo);
-	                    gl.clearColor(0, 0, 0, 0);
-	                    gl.clear(gl.COLOR_BUFFER_BIT);
-	                    gl.viewport(0, 0, grid.textureLength, grid.textureLength);
-	
-	                    gl.enable(gl.BLEND);
-	                    gl.blendFunc(gl.ONE, gl.ONE);
-	                    gl.bindBuffer(gl.ARRAY_BUFFER, pointBuffer);
-	                    gl.enableVertexAttribArray(v_id);
-	                    gl.vertexAttribPointer(v_id, 1, gl.FLOAT, false, 0, 0);
-	                    gl.drawArrays(gl.POINTS, 0, pointCount);
-	                    gl.disableVertexAttribArray(v_id);
-	                    gl.bindBuffer(gl.ARRAY_BUFFER, null);
-	                    gl.disable(gl.BLEND);
-	                };
-	            }();
-	
 	            var setupb = function () {
 	                var prog = gl.createProgram();
 	
-	                var vs = getShader(__webpack_require__(28), gl.VERTEX_SHADER);
-	                var fs = getShader(__webpack_require__(42), gl.FRAGMENT_SHADER);
+	                var vs = getShader(__webpack_require__(21), gl.VERTEX_SHADER);
+	                var fs = getShader(__webpack_require__(29), gl.FRAGMENT_SHADER);
 	                addShaders(prog, [vs, fs]);
 	
 	                var v_pos = gl.getAttribLocation(prog, "v_pos");
@@ -51789,231 +45065,82 @@
 	                };
 	            }();
 	
-	            var precondition = function () {
+	            // Red-black IC(0) has no same-color dependencies for this stencil.
+	            // Compute all inverse pivots once, then use two passes per application.
+	            var buildIC = function () {
 	                var prog = gl.createProgram();
-	                var vs = getShader(__webpack_require__(28), gl.VERTEX_SHADER);
-	                var fs = getShader(__webpack_require__(43), gl.FRAGMENT_SHADER);
+	                var vs = getShader(__webpack_require__(21), gl.VERTEX_SHADER);
+	                var fs = getShader(__webpack_require__(30), gl.FRAGMENT_SHADER);
 	                addShaders(prog, [vs, fs]);
-	
 	                var v_pos = gl.getAttribLocation(prog, "v_pos");
-	                var u_texLength = gl.getUniformLocation(prog, "u_texLength");
-	                var u_count = gl.getUniformLocation(prog, "u_count");
 	                var u_A = gl.getUniformLocation(prog, "u_A");
-	                var u_Pre = gl.getUniformLocation(prog, "u_Pre");
-	                var u_types = gl.getUniformLocation(prog, "u_types");
-	                var u_iter = gl.getUniformLocation(prog, "u_iter");
-	
+	                var u_count = gl.getUniformLocation(prog, "u_count");
+	                var u_texLength = gl.getUniformLocation(prog, "u_texLength");
 	                return function () {
 	                    gl.useProgram(prog);
-	
 	                    gl.activeTexture(gl.TEXTURE0);
 	                    gl.bindTexture(gl.TEXTURE_2D, grid.P.tex);
 	                    gl.uniform1i(u_A, 0);
-	                    gl.activeTexture(gl.TEXTURE2);
-	                    gl.bindTexture(gl.TEXTURE_2D, grid.T.tex);
-	                    gl.uniform1i(u_types, 2);
-	                    gl.uniform1i(u_texLength, grid.textureLength);
 	                    gl.uniform3i(u_count, grid.count[0], grid.count[1], grid.count[2]);
-	
+	                    gl.uniform1i(u_texLength, grid.textureLength);
 	                    gl.bindFramebuffer(gl.FRAMEBUFFER, grid.MIC1.fbo);
-	                    gl.clearColor(0, 0, 0, 0);
-	                    gl.clear(gl.COLOR_BUFFER_BIT);
 	                    gl.viewport(0, 0, grid.textureLength, grid.textureLength);
-	
 	                    gl.bindBuffer(gl.ARRAY_BUFFER, quad_vbo);
-	
 	                    gl.enableVertexAttribArray(v_pos);
 	                    gl.vertexAttribPointer(v_pos, 2, gl.FLOAT, false, 0, 0);
-	
-	                    var N = Math.max(Math.max(grid.count[0], grid.count[1]), grid.count[2]);
-	                    gl.activeTexture(gl.TEXTURE1);
-	                    gl.uniform1i(u_Pre, 1);
-	                    for (var i = 0; i < N; ++i) {
-	                        var temp = grid.MIC1;
-	                        grid.MIC1 = grid.MIC2;
-	                        grid.MIC2 = temp;
-	
-	                        gl.bindFramebuffer(gl.FRAMEBUFFER, grid.MIC1.fbo);
-	                        gl.bindTexture(gl.TEXTURE_2D, grid.MIC2.tex);
-	                        gl.uniform1i(u_iter, i);
-	                        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-	                    }
-	
+	                    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
 	                    gl.disableVertexAttribArray(v_pos);
 	                };
 	            }();
 	
-	            var IPPprecondition = function () {
+	            function makePreconditioner(source, matrixName, matrix) {
 	                var prog = gl.createProgram();
-	
-	                var vs = getShader(__webpack_require__(28), gl.VERTEX_SHADER);
-	                var fs = getShader(__webpack_require__(44), gl.FRAGMENT_SHADER);
+	                var vs = getShader(__webpack_require__(21), gl.VERTEX_SHADER);
+	                var fs = getShader(source, gl.FRAGMENT_SHADER);
 	                addShaders(prog, [vs, fs]);
-	
-	                var u_texLength = gl.getUniformLocation(prog, "u_texLength");
-	                var u_count = gl.getUniformLocation(prog, "u_count");
-	                var u_A = gl.getUniformLocation(prog, "u_A");
-	                var u_types = gl.getUniformLocation(prog, "u_types");
-	                var u_pcg = gl.getUniformLocation(prog, "u_pcg");
-	
-	                var u_setS = gl.getUniformLocation(prog, "u_setS");
-	                var u_step = gl.getUniformLocation(prog, "u_step");
-	
 	                var v_pos = gl.getAttribLocation(prog, "v_pos");
+	                var u_matrix = gl.getUniformLocation(prog, matrixName);
+	                var u_pcg = gl.getUniformLocation(prog, "u_pcg");
+	                var u_step = gl.getUniformLocation(prog, "u_step");
+	                var u_setS = gl.getUniformLocation(prog, "u_setS");
+	                var u_count = gl.getUniformLocation(prog, "u_count");
+	                var u_texLength = gl.getUniformLocation(prog, "u_texLength");
 	
 	                return function (setS) {
 	                    gl.useProgram(prog);
-	
 	                    gl.activeTexture(gl.TEXTURE0);
-	                    gl.bindTexture(gl.TEXTURE_2D, grid.P.tex);
-	                    gl.uniform1i(u_A, 0);
-	                    gl.activeTexture(gl.TEXTURE1);
-	                    gl.bindTexture(gl.TEXTURE_2D, grid.T.tex);
-	                    gl.uniform1i(u_types, 1);
-	
+	                    gl.bindTexture(gl.TEXTURE_2D, matrix.tex);
+	                    gl.uniform1i(u_matrix, 0);
 	                    gl.uniform1i(u_setS, setS);
-	
-	                    gl.uniform1i(u_texLength, grid.textureLength);
 	                    gl.uniform3i(u_count, grid.count[0], grid.count[1], grid.count[2]);
-	
+	                    gl.uniform1i(u_texLength, grid.textureLength);
+	                    gl.viewport(0, 0, grid.textureLength, grid.textureLength);
 	                    gl.bindBuffer(gl.ARRAY_BUFFER, quad_vbo);
-	
 	                    gl.enableVertexAttribArray(v_pos);
 	                    gl.vertexAttribPointer(v_pos, 2, gl.FLOAT, false, 0, 0);
-	                    gl.viewport(0, 0, grid.textureLength, grid.textureLength);
-	
-	                    gl.activeTexture(gl.TEXTURE2);
-	                    gl.uniform1i(u_pcg, 2);
-	
-	                    var temp;
-	
-	                    temp = grid.PCG1;
-	                    grid.PCG1 = grid.PCG2;
-	                    grid.PCG2 = temp;
-	
-	                    gl.uniform1i(u_step, 0);
-	                    gl.uniform1i(u_setS, 0);
-	                    gl.bindFramebuffer(gl.FRAMEBUFFER, grid.PCG1.fbo);
-	                    gl.bindTexture(gl.TEXTURE_2D, grid.PCG2.tex);
-	                    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-	
-	                    temp = grid.PCG1;
-	                    grid.PCG1 = grid.PCG2;
-	                    grid.PCG2 = temp;
-	
-	                    gl.uniform1i(u_step, 1);
-	                    gl.uniform1i(u_setS, 1);
-	                    gl.bindFramebuffer(gl.FRAMEBUFFER, grid.PCG1.fbo);
-	                    gl.bindTexture(gl.TEXTURE_2D, grid.PCG2.tex);
-	                    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-	
-	                    gl.disableVertexAttribArray(v_pos);
-	                };
-	            }();
-	
-	            var preconditionZ = function () {
-	
-	                var prog = gl.createProgram();
-	                var vs = getShader(__webpack_require__(28), gl.VERTEX_SHADER);
-	                var fs = getShader(__webpack_require__(45), gl.FRAGMENT_SHADER);
-	                addShaders(prog, [vs, fs]);
-	
-	                var v_pos = gl.getAttribLocation(prog, "v_pos");
-	                var u_texLength = gl.getUniformLocation(prog, "u_texLength");
-	                var u_count = gl.getUniformLocation(prog, "u_count");
-	                var u_A = gl.getUniformLocation(prog, "u_A");
-	                var u_types = gl.getUniformLocation(prog, "u_types");
-	                var u_pre = gl.getUniformLocation(prog, "u_pre");
-	                var u_pcg = gl.getUniformLocation(prog, "u_pcg");
-	                var u_q = gl.getUniformLocation(prog, "u_q");
-	                var u_setS = gl.getUniformLocation(prog, "u_setS");
-	                var u_iter = gl.getUniformLocation(prog, "u_iter");
-	                var u_step = gl.getUniformLocation(prog, "u_step");
-	
-	                return function (setS) {
-	
-	                    gl.bindFramebuffer(gl.FRAMEBUFFER, q1.fbo);
-	                    gl.clear(gl.COLOR_BUFFER_BIT);
-	                    gl.bindFramebuffer(gl.FRAMEBUFFER, q2.fbo);
-	                    gl.clear(gl.COLOR_BUFFER_BIT);
-	
-	                    gl.useProgram(prog);
-	
-	                    gl.activeTexture(gl.TEXTURE0);
-	                    gl.bindTexture(gl.TEXTURE_2D, grid.P.tex);
-	                    gl.uniform1i(u_A, 0);
 	                    gl.activeTexture(gl.TEXTURE1);
-	                    gl.bindTexture(gl.TEXTURE_2D, grid.MIC1.tex);
-	                    gl.uniform1i(u_pre, 1);
-	                    gl.activeTexture(gl.TEXTURE3);
-	                    gl.bindTexture(gl.TEXTURE_2D, grid.T.tex);
-	                    gl.uniform1i(u_types, 3);
-	                    gl.uniform1i(u_setS, setS);
-	
-	                    gl.uniform1i(u_texLength, grid.textureLength);
-	                    gl.uniform3i(u_count, grid.count[0], grid.count[1], grid.count[2]);
-	
-	                    gl.bindBuffer(gl.ARRAY_BUFFER, quad_vbo);
-	
-	                    gl.enableVertexAttribArray(v_pos);
-	                    gl.vertexAttribPointer(v_pos, 2, gl.FLOAT, false, 0, 0);
-	                    gl.viewport(0, 0, grid.textureLength, grid.textureLength);
-	
-	                    var temp;
-	
-	                    var N = Math.max(Math.max(grid.count[0], grid.count[1]), grid.count[2]);
-	                    gl.activeTexture(gl.TEXTURE2);
-	                    gl.bindTexture(gl.TEXTURE_2D, grid.PCG1.tex);
-	                    gl.uniform1i(u_pcg, 2);
-	
-	                    gl.uniform1i(u_step, 0);
-	                    gl.activeTexture(gl.TEXTURE4);
-	                    gl.uniform1i(u_q, 4);
-	                    for (var i = 0; i < N; ++i) {
-	                        temp = q1;
-	                        q1 = q2;
-	                        q2 = temp;
-	
-	                        gl.bindFramebuffer(gl.FRAMEBUFFER, q1.fbo);
-	                        gl.bindTexture(gl.TEXTURE_2D, q2.tex);
-	                        gl.uniform1i(u_iter, i);
+	                    gl.uniform1i(u_pcg, 1);
+	                    for (var pass = 0; pass < 2; ++pass) {
+	                        gl.uniform1i(u_step, pass);
+	                        gl.bindTexture(gl.TEXTURE_2D, grid.PCG1.tex);
+	                        gl.bindFramebuffer(gl.FRAMEBUFFER, grid.PCG2.fbo);
 	                        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-	
-	                        // var buf = new Float32Array(grid.textureLength*grid.textureLength*4)
-	                        // gl.readPixels(0,0,grid.textureLength, grid.textureLength, gl.RGBA, gl.FLOAT, buf)
-	                        // buf = buf.filter(val => val != 0);
-	                        // console.log(i, buf)
-	                    }
-	
-	                    gl.bindTexture(gl.TEXTURE_2D, q1.tex);
-	
-	                    gl.uniform1i(u_step, 1);
-	                    gl.activeTexture(gl.TEXTURE2);
-	                    for (var i = N - 1; i >= 0; --i) {
-	                        temp = grid.PCG1;
+	                        var temp = grid.PCG1;
 	                        grid.PCG1 = grid.PCG2;
 	                        grid.PCG2 = temp;
-	
-	                        gl.bindFramebuffer(gl.FRAMEBUFFER, grid.PCG1.fbo);
-	                        gl.bindTexture(gl.TEXTURE_2D, grid.PCG2.tex);
-	                        gl.uniform1i(u_iter, i);
-	                        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-	
-	                        // var buf = new Float32Array(grid.textureLength*grid.textureLength*4)
-	                        // gl.readPixels(0,0,grid.textureLength, grid.textureLength, gl.RGBA, gl.FLOAT, buf)
-	                        // buf = buf.filter((val, idx) => val > 0 && idx - 4*Math.floor(idx / 4) == 2);
-	                        // console.log(i, buf)
 	                    }
-	
 	                    gl.disableVertexAttribArray(v_pos);
 	                };
-	            }();
+	            }
+	
+	            var IPPprecondition = makePreconditioner(__webpack_require__(31), 'u_A', grid.P);
+	            var preconditionZ = makePreconditioner(__webpack_require__(32), 'u_pre', grid.MIC1);
 	
 	            var computeSigma = function () {
 	                var prog = gl.createProgram();
 	
-	                var vs = getShader(__webpack_require__(46), gl.VERTEX_SHADER);
-	                var fs = getShader(__webpack_require__(41), gl.FRAGMENT_SHADER);
+	                var vs = getShader(__webpack_require__(33), gl.VERTEX_SHADER);
+	                var fs = getShader(__webpack_require__(34), gl.FRAGMENT_SHADER);
 	                addShaders(prog, [vs, fs]);
 	
 	                var u_count = gl.getUniformLocation(prog, "u_count");
@@ -52033,7 +45160,7 @@
 	                gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
 	                gl.bindBuffer(gl.ARRAY_BUFFER, null);
 	
-	                return function (useNew, isPreconditioned) {
+	                return function (sigmaRow, isPreconditioned) {
 	                    gl.useProgram(prog);
 	
 	                    gl.activeTexture(gl.TEXTURE0);
@@ -52046,13 +45173,8 @@
 	
 	                    gl.bindFramebuffer(gl.FRAMEBUFFER, tempTex.fbo);
 	                    gl.enable(gl.SCISSOR_TEST);
-	                    if (useNew) {
-	                        gl.viewport(0, 1, 1, 1);
-	                        gl.scissor(0, 1, 1, 1);
-	                    } else {
-	                        gl.viewport(0, 0, 1, 1);
-	                        gl.scissor(0, 0, 1, 1);
-	                    }
+	                    gl.viewport(0, sigmaRow, 1, 1);
+	                    gl.scissor(0, sigmaRow, 1, 1);
 	
 	                    gl.clearColor(0, 0, 0, 0);
 	                    gl.clear(gl.COLOR_BUFFER_BIT);
@@ -52078,12 +45200,11 @@
 	            var computeAs = function () {
 	                var prog = gl.createProgram();
 	
-	                var vs = getShader(__webpack_require__(28), gl.VERTEX_SHADER);
-	                var fs = getShader(__webpack_require__(47), gl.FRAGMENT_SHADER);
+	                var vs = getShader(__webpack_require__(21), gl.VERTEX_SHADER);
+	                var fs = getShader(__webpack_require__(35), gl.FRAGMENT_SHADER);
 	                addShaders(prog, [vs, fs]);
 	
 	                var u_A = gl.getUniformLocation(prog, "u_A");
-	                var u_types = gl.getUniformLocation(prog, "u_types");
 	                var u_pcg = gl.getUniformLocation(prog, "u_pcg");
 	                var u_count = gl.getUniformLocation(prog, "u_count");
 	                var u_texLength = gl.getUniformLocation(prog, "u_texLength");
@@ -52098,9 +45219,6 @@
 	                    grid.PCG1 = grid.PCG2;
 	                    grid.PCG2 = temp;
 	
-	                    gl.activeTexture(gl.TEXTURE0);
-	                    gl.bindTexture(gl.TEXTURE_2D, grid.T.tex);
-	                    gl.uniform1i(u_types, 0);
 	                    gl.activeTexture(gl.TEXTURE1);
 	                    gl.bindTexture(gl.TEXTURE_2D, grid.PCG2.tex);
 	                    gl.uniform1i(u_pcg, 1);
@@ -52123,126 +45241,11 @@
 	                };
 	            }();
 	
-	            var clearZ = function () {
-	                var progClear = gl.createProgram();
-	                var vsClear = getShader(__webpack_require__(28), gl.VERTEX_SHADER);
-	                var fsClear = getShader(__webpack_require__(48), gl.FRAGMENT_SHADER);
-	                addShaders(progClear, [vsClear, fsClear]);
-	                var u_pcgClear = gl.getUniformLocation(progClear, "u_pcg");
-	                var v_posClear = gl.getAttribLocation(progClear, "v_pos");
-	
-	                return function () {
-	                    var temp = grid.PCG1;
-	                    grid.PCG1 = grid.PCG2;
-	                    grid.PCG2 = temp;
-	
-	                    gl.useProgram(progClear);
-	                    gl.activeTexture(gl.TEXTURE0);
-	                    gl.bindTexture(gl.TEXTURE_2D, grid.PCG2.tex);
-	                    gl.uniform1i(u_pcgClear, 0);
-	                    gl.bindBuffer(gl.ARRAY_BUFFER, quad_vbo);
-	                    gl.enableVertexAttribArray(v_posClear);
-	                    gl.vertexAttribPointer(v_posClear, 2, gl.FLOAT, false, 0, 0);
-	                    gl.viewport(0, 0, grid.textureLength, grid.textureLength);
-	                    gl.bindFramebuffer(gl.FRAMEBUFFER, grid.PCG1.fbo);
-	                    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-	                    gl.disableVertexAttribArray(v_posClear);
-	                };
-	            }();
-	
-	            var setZ = function () {
-	
-	                var progClear = gl.createProgram();
-	                var vsClear = getShader(__webpack_require__(28), gl.VERTEX_SHADER);
-	                var fsClear = getShader(__webpack_require__(48), gl.FRAGMENT_SHADER);
-	                addShaders(progClear, [vsClear, fsClear]);
-	                var u_pcgClear = gl.getUniformLocation(progClear, "u_pcg");
-	                var v_posClear = gl.getAttribLocation(progClear, "v_pos");
-	
-	                var prog = gl.createProgram();
-	
-	                var vs = getShader(__webpack_require__(49), gl.VERTEX_SHADER);
-	                var fs = getShader(__webpack_require__(41), gl.FRAGMENT_SHADER);
-	                addShaders(prog, [vs, fs]);
-	
-	                var u_A = gl.getUniformLocation(prog, "u_A");
-	                var u_pcg = gl.getUniformLocation(prog, "u_pcg");
-	                var u_count = gl.getUniformLocation(prog, "u_count");
-	                var u_texLength = gl.getUniformLocation(prog, "u_texLength");
-	                var u_scale = gl.getUniformLocation(prog, "u_scale");
-	
-	                var v_id = gl.getAttribLocation(prog, "v_id");
-	
-	                var pointCount = 7 * grid.count[0] * grid.count[1] * grid.count[2];
-	                var pointBuffer = gl.createBuffer();
-	                gl.bindBuffer(gl.ARRAY_BUFFER, pointBuffer);
-	                var data = new Float32Array(pointCount);
-	                for (var i = 0; i < pointCount; ++i) {
-	                    data[i] = i;
-	                }
-	                gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
-	                gl.bindBuffer(gl.ARRAY_BUFFER, null);
-	
-	                return function () {
-	                    var temp;
-	
-	                    temp = grid.PCG1;
-	                    grid.PCG1 = grid.PCG2;
-	                    grid.PCG2 = temp;
-	
-	                    gl.useProgram(progClear);
-	                    gl.activeTexture(gl.TEXTURE0);
-	                    gl.bindTexture(gl.TEXTURE_2D, grid.PCG2.tex);
-	                    gl.uniform1i(u_pcgClear, 0);
-	                    gl.bindBuffer(gl.ARRAY_BUFFER, quad_vbo);
-	                    gl.enableVertexAttribArray(v_posClear);
-	                    gl.vertexAttribPointer(v_posClear, 2, gl.FLOAT, false, 0, 0);
-	                    gl.viewport(0, 0, grid.textureLength, grid.textureLength);
-	                    gl.bindFramebuffer(gl.FRAMEBUFFER, grid.PCG1.fbo);
-	                    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-	                    gl.disableVertexAttribArray(v_posClear);
-	
-	                    gl.useProgram(prog);
-	
-	                    temp = grid.PCG1;
-	                    grid.PCG1 = grid.PCG2;
-	                    grid.PCG2 = temp;
-	
-	                    gl.activeTexture(gl.TEXTURE0);
-	                    gl.bindTexture(gl.TEXTURE_2D, grid.P.tex);
-	                    gl.uniform1i(u_A, 0);
-	                    gl.activeTexture(gl.TEXTURE1);
-	                    gl.bindTexture(gl.TEXTURE_2D, grid.PCG2.tex);
-	                    gl.uniform1i(u_pcg, 1);
-	
-	                    gl.uniform1i(u_texLength, grid.textureLength);
-	                    gl.uniform3i(u_count, grid.count[0], grid.count[1], grid.count[2]);
-	
-	                    gl.bindFramebuffer(gl.FRAMEBUFFER, grid.PCG1.fbo);
-	                    gl.viewport(0, 0, grid.textureLength, grid.textureLength);
-	
-	                    gl.uniform1f(u_scale, 1 / (grid.cellSize * grid.cellSize));
-	
-	                    // gl.clearColor(0,0,0,0)
-	                    // gl.clear(gl.COLOR_BUFFER_BIT)
-	
-	                    gl.enable(gl.BLEND);
-	                    gl.blendFunc(gl.ONE, gl.ONE);
-	                    gl.bindBuffer(gl.ARRAY_BUFFER, pointBuffer);
-	                    gl.enableVertexAttribArray(v_id);
-	                    gl.vertexAttribPointer(v_id, 1, gl.FLOAT, false, 0, 0);
-	                    gl.drawArrays(gl.POINTS, 0, pointCount);
-	                    gl.disableVertexAttribArray(v_id);
-	                    gl.bindBuffer(gl.ARRAY_BUFFER, null);
-	                    gl.disable(gl.BLEND);
-	                };
-	            }();
-	
 	            var computeAlpha = function () {
 	                var prog = gl.createProgram();
 	
-	                var vs = getShader(__webpack_require__(50), gl.VERTEX_SHADER);
-	                var fs = getShader(__webpack_require__(41), gl.FRAGMENT_SHADER);
+	                var vs = getShader(__webpack_require__(36), gl.VERTEX_SHADER);
+	                var fs = getShader(__webpack_require__(34), gl.FRAGMENT_SHADER);
 	                addShaders(prog, [vs, fs]);
 	
 	                var u_count = gl.getUniformLocation(prog, "u_count");
@@ -52299,19 +45302,17 @@
 	
 	            var updateGuess = function () {
 	                var prog = gl.createProgram();
-	                var vs = getShader(__webpack_require__(28), gl.VERTEX_SHADER);
-	                var fs = getShader(__webpack_require__(51), gl.FRAGMENT_SHADER);
+	                var vs = getShader(__webpack_require__(21), gl.VERTEX_SHADER);
+	                var fs = getShader(__webpack_require__(37), gl.FRAGMENT_SHADER);
 	                addShaders(prog, [vs, fs]);
 	
 	                var v_pos = gl.getAttribLocation(prog, "v_pos");
-	                var u_texLength = gl.getUniformLocation(prog, "u_texLength");
-	                var u_count = gl.getUniformLocation(prog, "u_count");
 	
 	                var u_pcg = gl.getUniformLocation(prog, "u_pcg");
 	                var u_const = gl.getUniformLocation(prog, "u_const");
-	                var u_alpha = gl.getUniformLocation(prog, "u_alpha");
+	                var u_sigmaRow = gl.getUniformLocation(prog, "u_sigmaRow");
 	
-	                return function () {
+	                return function (sigmaRow) {
 	                    gl.useProgram(prog);
 	
 	                    var temp = grid.PCG1;
@@ -52326,7 +45327,7 @@
 	                    gl.bindTexture(gl.TEXTURE_2D, tempTex.tex);
 	                    gl.uniform1i(u_const, 1);
 	
-	                    // gl.uniform1f(u_alpha, alpha)
+	                    gl.uniform1f(u_sigmaRow, sigmaRow);
 	
 	                    gl.bindFramebuffer(gl.FRAMEBUFFER, grid.PCG1.fbo);
 	
@@ -52342,74 +45343,20 @@
 	                };
 	            }();
 	
-	            var recomputeResidual = function recomputeResidual() {
-	
-	                var prog = gl.createProgram();
-	
-	                var vs = getShader(__webpack_require__(28), gl.VERTEX_SHADER);
-	                var fs = getShader(__webpack_require__(52), gl.FRAGMENT_SHADER);
-	                addShaders(prog, [vs, fs]);
-	
-	                var u_A = gl.getUniformLocation(prog, "u_A");
-	                var u_types = gl.getUniformLocation(prog, "u_types");
-	                var u_pcg = gl.getUniformLocation(prog, "u_pcg");
-	                var u_div = gl.getUniformLocation(prog, "u_div");
-	                var u_count = gl.getUniformLocation(prog, "u_count");
-	                var u_texLength = gl.getUniformLocation(prog, "u_texLength");
-	                var u_scale = gl.getUniformLocation(prog, "u_scale");
-	
-	                var v_pos = gl.getAttribLocation(prog, "v_pos");
-	
-	                return function () {
-	                    gl.useProgram(prog);
-	
-	                    var temp = grid.PCG1;
-	                    grid.PCG1 = grid.PCG2;
-	                    grid.PCG2 = temp;
-	
-	                    gl.activeTexture(gl.TEXTURE0);
-	                    gl.bindTexture(gl.TEXTURE_2D, grid.T.tex);
-	                    gl.uniform1i(u_types, 0);
-	                    gl.activeTexture(gl.TEXTURE1);
-	                    gl.bindTexture(gl.TEXTURE_2D, grid.PCG2.tex);
-	                    gl.uniform1i(u_pcg, 1);
-	                    gl.activeTexture(gl.TEXTURE2);
-	                    gl.bindTexture(gl.TEXTURE_2D, grid.P.tex);
-	                    gl.uniform1i(u_A, 2);
-	                    gl.activeTexture(gl.TEXTURE3);
-	                    gl.bindTexture(gl.TEXTURE_2D, grid.div.tex);
-	                    gl.uniform1i(u_div, 3);
-	
-	                    gl.uniform1f(u_scale, 1 / (grid.cellSize * grid.cellSize));
-	
-	                    gl.uniform1i(u_texLength, grid.textureLength);
-	                    gl.uniform3i(u_count, grid.count[0], grid.count[1], grid.count[2]);
-	
-	                    gl.bindBuffer(gl.ARRAY_BUFFER, quad_vbo);
-	                    gl.enableVertexAttribArray(v_pos);
-	                    gl.vertexAttribPointer(v_pos, 2, gl.FLOAT, false, 0, 0);
-	                    gl.bindFramebuffer(gl.FRAMEBUFFER, grid.PCG1.fbo);
-	                    gl.viewport(0, 0, grid.textureLength, grid.textureLength);
-	                    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-	                    gl.disableVertexAttribArray(v_pos);
-	                };
-	            };
-	
 	            var updateSearch = function () {
 	                var prog = gl.createProgram();
-	                var vs = getShader(__webpack_require__(28), gl.VERTEX_SHADER);
-	                var fs = getShader(__webpack_require__(53), gl.FRAGMENT_SHADER);
+	                var vs = getShader(__webpack_require__(21), gl.VERTEX_SHADER);
+	                var fs = getShader(__webpack_require__(38), gl.FRAGMENT_SHADER);
 	                addShaders(prog, [vs, fs]);
 	
 	                var v_pos = gl.getAttribLocation(prog, "v_pos");
-	                var u_texLength = gl.getUniformLocation(prog, "u_texLength");
-	                var u_count = gl.getUniformLocation(prog, "u_count");
 	
 	                var u_pcg = gl.getUniformLocation(prog, "u_pcg");
 	                var u_const = gl.getUniformLocation(prog, "u_const");
-	                var u_beta = gl.getUniformLocation(prog, "u_beta");
+	                var u_sigmaRow = gl.getUniformLocation(prog, "u_sigmaRow");
+	                var u_preconditioned = gl.getUniformLocation(prog, "u_preconditioned");
 	
-	                return function () {
+	                return function (sigmaRow, preconditioned) {
 	                    gl.useProgram(prog);
 	
 	                    var temp = grid.PCG1;
@@ -52424,7 +45371,8 @@
 	                    gl.bindTexture(gl.TEXTURE_2D, tempTex.tex);
 	                    gl.uniform1i(u_const, 1);
 	
-	                    // gl.uniform1f(u_beta, beta)
+	                    gl.uniform1f(u_sigmaRow, sigmaRow);
+	                    gl.uniform1i(u_preconditioned, preconditioned);
 	
 	                    gl.bindFramebuffer(gl.FRAMEBUFFER, grid.PCG1.fbo);
 	
@@ -52442,8 +45390,8 @@
 	
 	            var velocityUpdate = function () {
 	                var prog = gl.createProgram();
-	                var vs = getShader(__webpack_require__(28), gl.VERTEX_SHADER);
-	                var fs = getShader(__webpack_require__(54), gl.FRAGMENT_SHADER);
+	                var vs = getShader(__webpack_require__(21), gl.VERTEX_SHADER);
+	                var fs = getShader(__webpack_require__(39), gl.FRAGMENT_SHADER);
 	                addShaders(prog, [vs, fs]);
 	
 	                var v_pos = gl.getAttribLocation(prog, "v_pos");
@@ -52490,53 +45438,28 @@
 	            }();
 	
 	            return function (t, settings) {
-	                clearMatrices();
-	                // setupA(t)
 	                buildA();
 	                setupb();
 	
+	                var apply = settings.ipp ? IPPprecondition : preconditionZ;
 	                if (settings.precondition) {
-	                    if (settings.ipp) {
-	                        IPPprecondition(true); // set z = P-1 r, s = z
-	                    } else {
-	                        precondition();
-	                        preconditionZ(true);
-	                    }
+	                    if (!settings.ipp) buildIC();
+	                    apply(true);
 	                }
 	
-	                var buf = new Float32Array(4 * grid.textureLength * grid.textureLength);
-	
+	                // One row holds dot(r, z) for the current iteration, the other for
+	                // the next. All matrix and preconditioner passes overwrite z.
+	                var sigmaRow = 0;
+	                computeSigma(sigmaRow, settings.precondition);
 	                for (var i = 0; i < solverSteps; ++i) {
-	
-	                    computeSigma(false, settings.precondition); // compute z dot r
-	
-	                    clearZ();
-	                    computeAs(); // set z = As 
-	                    computeAlpha(); // compute z dot s
-	
-	                    updateGuess();
-	
-	                    if (settings.precondition) {
-	                        clearZ();
-	                        if (settings.ipp) {
-	                            IPPprecondition(false);
-	                        } else {
-	                            preconditionZ(false);
-	                        }
-	                    }
-	                    computeSigma(true, settings.precondition);
-	
-	                    updateSearch();
+	                    computeAs();
+	                    computeAlpha();
+	                    updateGuess(sigmaRow);
+	                    if (settings.precondition) apply(false);
+	                    computeSigma(1 - sigmaRow, settings.precondition);
+	                    updateSearch(sigmaRow, settings.precondition);
+	                    sigmaRow = 1 - sigmaRow;
 	                }
-	
-	                // var max = 0.0;
-	                // gl.bindFramebuffer(gl.FRAMEBUFFER, grid.PCG1.fbo)
-	                // gl.readPixels(0,0,grid.textureLength,grid.textureLength,gl.RGBA, gl.FLOAT, buf)
-	                // for (var j = 0; j < grid.count[0]*grid.count[1]*grid.count[2]; ++j) {
-	                //     var val = Math.abs(buf[4*j + 1]);
-	                //     if (val > max) max = val;
-	                // }
-	                // console.log(i, 'error:', max)
 	
 	                velocityUpdate(t);
 	            };
@@ -52545,22 +45468,22 @@
 	        var extrapolateVelocity = function () {
 	
 	            var prog = gl.createProgram();
-	            var vs = getShader(__webpack_require__(28), gl.VERTEX_SHADER);
-	            var fs = getShader(__webpack_require__(55), gl.FRAGMENT_SHADER);
+	            var vs = getShader(__webpack_require__(21), gl.VERTEX_SHADER);
+	            var fs = getShader(__webpack_require__(40), gl.FRAGMENT_SHADER);
 	            addShaders(prog, [vs, fs]);
 	
 	            var v_pos = gl.getAttribLocation(prog, "v_pos");
 	            var u_texLength = gl.getUniformLocation(prog, "u_texLength");
-	            var u_cellSize = gl.getUniformLocation(prog, "u_cellSize");
+	            var u_first = gl.getUniformLocation(prog, "u_first");
+	            var u_extend = gl.getUniformLocation(prog, "u_extend");
 	            var u_grid = gl.getUniformLocation(prog, "u_grid");
 	            var u_types = gl.getUniformLocation(prog, "u_types");
 	            var u_count = gl.getUniformLocation(prog, "u_count");
 	
-	            return function () {
+	            return function (layers) {
 	                gl.useProgram(prog);
+	                gl.uniform1i(u_extend, layers > 1);
 	
-	                gl.activeTexture(gl.TEXTURE0);
-	                gl.bindTexture(gl.TEXTURE_2D, grid.A.tex);
 	                gl.uniform1i(u_grid, 0);
 	
 	                gl.activeTexture(gl.TEXTURE1);
@@ -52568,28 +45491,31 @@
 	                gl.uniform1i(u_types, 1);
 	
 	                gl.uniform1i(u_texLength, grid.textureLength);
-	                gl.uniform1f(u_cellSize, grid.cellSize);
 	                gl.uniform3i(u_count, grid.count[0], grid.count[1], grid.count[2]);
 	
-	                gl.bindFramebuffer(gl.FRAMEBUFFER, grid.B.fbo);
 	                gl.viewport(0, 0, grid.textureLength, grid.textureLength);
 	
 	                gl.bindBuffer(gl.ARRAY_BUFFER, quad_vbo);
 	
 	                gl.enableVertexAttribArray(v_pos);
 	                gl.vertexAttribPointer(v_pos, 2, gl.FLOAT, false, 0, 0);
-	                gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+	                gl.activeTexture(gl.TEXTURE0);
+	                for (var layer = 0; layer < layers; ++layer) {
+	                    gl.uniform1i(u_first, layer === 0);
+	                    gl.bindTexture(gl.TEXTURE_2D, grid.A.tex);
+	                    gl.bindFramebuffer(gl.FRAMEBUFFER, grid.B.fbo);
+	                    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+	                    grid.swap();
+	                }
 	                gl.disableVertexAttribArray(v_pos);
-	
-	                grid.swap();
 	            };
 	        }();
 	
-	        var updateVelocities = function () {
+	        var updateParticles = function () {
 	            var prog = gl.createProgram();
 	
-	            var vs = getShader(__webpack_require__(56), gl.VERTEX_SHADER);
-	            var fs = getShader(__webpack_require__(57), gl.FRAGMENT_SHADER);
+	            var vs = getShader(__webpack_require__(41), gl.VERTEX_SHADER);
+	            var fs = getShader(__webpack_require__(42), gl.FRAGMENT_SHADER);
 	            addShaders(prog, [vs, fs]);
 	
 	            var u_gA = gl.getUniformLocation(prog, "u_gA");
@@ -52597,13 +45523,14 @@
 	            var u_particles = gl.getUniformLocation(prog, "u_particles");
 	            var u_particleTexLength = gl.getUniformLocation(prog, "u_particleTexLength");
 	            var u_gridTexLength = gl.getUniformLocation(prog, "u_gridTexLength");
-	            var u_copy = gl.getUniformLocation(prog, "u_copy");
+	            var u_max = gl.getUniformLocation(prog, "u_max");
 	
 	            var u_min = gl.getUniformLocation(prog, "u_min");
 	            var u_cellSize = gl.getUniformLocation(prog, "u_cellSize");
 	            var u_count = gl.getUniformLocation(prog, "u_count");
 	            var u_t = gl.getUniformLocation(prog, "u_t");
 	            var u_smooth = gl.getUniformLocation(prog, "u_smooth");
+	            var u_midpoint = gl.getUniformLocation(prog, "u_midpoint");
 	
 	            var v_id = gl.getAttribLocation(prog, "v_id");
 	
@@ -52617,7 +45544,7 @@
 	            gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
 	            gl.bindBuffer(gl.ARRAY_BUFFER, null);
 	
-	            return function (t, smooth) {
+	            return function (t, settings) {
 	                gl.useProgram(prog);
 	
 	                gl.bindFramebuffer(gl.FRAMEBUFFER, particles.B.fbo);
@@ -52635,11 +45562,13 @@
 	                gl.bindTexture(gl.TEXTURE_2D, grid.old.tex);
 	                gl.uniform1i(u_gOld, 2);
 	
-	                gl.uniform1f(u_smooth, smooth);
+	                gl.uniform1f(u_smooth, settings.smooth / 100);
+	                gl.uniform1i(u_midpoint, !!settings.midpoint);
 	
 	                gl.uniform1i(u_particleTexLength, particles.textureLength);
 	                gl.uniform1i(u_gridTexLength, grid.textureLength);
 	                gl.uniform3fv(u_min, grid.min);
+	                gl.uniform3fv(u_max, grid.max);
 	                gl.uniform3i(u_count, grid.count[0], grid.count[1], grid.count[2]);
 	                gl.uniform1f(u_cellSize, grid.cellSize);
 	                gl.uniform1f(u_t, t);
@@ -52660,74 +45589,19 @@
 	            };
 	        }();
 	
-	        var updatePositions = function () {
-	            var prog = gl.createProgram();
-	
-	            var vs = getShader(__webpack_require__(58), gl.VERTEX_SHADER);
-	            var fs = getShader(__webpack_require__(59), gl.FRAGMENT_SHADER);
-	            addShaders(prog, [vs, fs]);
-	
-	            var v_id = gl.getAttribLocation(prog, "v_id");
-	            var u_particles = gl.getUniformLocation(prog, "u_particles");
-	            var u_particleTexLength = gl.getUniformLocation(prog, "u_particleTexLength");
-	            var u_t = gl.getUniformLocation(prog, "u_t");
-	            var u_min = gl.getUniformLocation(prog, "u_min");
-	            var u_max = gl.getUniformLocation(prog, "u_max");
-	            // var u_offset = gl.getUniformLocation(prog, "u_offset")
-	
-	            var pointCount = 2 * particles.length;
-	            var pointBuffer = gl.createBuffer();
-	            gl.bindBuffer(gl.ARRAY_BUFFER, pointBuffer);
-	            var data = new Float32Array(pointCount);
-	            for (var i = 0; i < pointCount; ++i) {
-	                data[i] = i;
-	            }
-	            gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
-	            gl.bindBuffer(gl.ARRAY_BUFFER, null);
-	
-	            return function (t) {
-	                gl.useProgram(prog);
-	
-	                gl.bindFramebuffer(gl.FRAMEBUFFER, particles.B.fbo);
-	                gl.viewport(0, 0, particles.textureLength, particles.textureLength);
-	
-	                gl.activeTexture(gl.TEXTURE0);
-	                gl.bindTexture(gl.TEXTURE_2D, particles.A.tex);
-	                gl.uniform1i(u_particles, 0);
-	
-	                gl.uniform1f(u_t, t);
-	                gl.uniform3fv(u_min, grid.min);
-	                gl.uniform3fv(u_max, grid.max);
-	                gl.uniform1i(u_particleTexLength, particles.textureLength);
-	                // gl.uniform1f(u_offset, grid.cellSize)
-	
-	                gl.bindBuffer(gl.ARRAY_BUFFER, pointBuffer);
-	                gl.enableVertexAttribArray(v_id);
-	                gl.vertexAttribPointer(v_id, 1, gl.FLOAT, false, 0, 0);
-	
-	                gl.drawArrays(gl.POINTS, 0, pointCount);
-	
-	                gl.disableVertexAttribArray(v_id);
-	                gl.bindBuffer(gl.ARRAY_BUFFER, null);
-	                gl.bindTexture(gl.TEXTURE_2D, null);
-	                gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-	
-	                particles.swap();
-	            };
-	        }();
-	
 	        return {
 	            step: function step(t, settings) {
 	                gl.clearColor(0, 0, 0, 0.0);
 	                gl.disable(gl.DEPTH_TEST);
 	
-	                clearGridVelocity();
-	
 	                projectToGrid();
 	
-	                copyGrid();
-	
 	                markCells();
+	
+	                // Extend both snapshots with the same face stencil. A particle
+	                // can sample air up to two transverse cells from its own cell.
+	                if (settings.midpoint) extrapolateVelocity(2);
+	                copyGrid();
 	
 	                gravityUpdate(t);
 	
@@ -52735,13 +45609,10 @@
 	
 	                pressureSolve(t, settings);
 	
-	                extrapolateVelocity();
+	                // Reserve two more layers for sampling the RK2 midpoint.
+	                extrapolateVelocity(settings.midpoint ? 4 : 1);
 	
-	                enforceBoundary();
-	
-	                updateVelocities(t, settings.smooth / 100);
-	
-	                updatePositions(t);
+	                updateParticles(t, settings);
 	            },
 	            shouldUpdate: false
 	        };
@@ -52751,211 +45622,161 @@
 	        Sim: Sim
 	    };
 	};
-	
-	var _glMatrix = __webpack_require__(4);
 
-/***/ },
-/* 28 */
-/***/ function(module, exports) {
+/***/ }),
+/* 19 */
+/***/ (function(module, exports) {
+
+	module.exports = "uniform vec3 u_min;\nuniform ivec3 u_count;\nuniform ivec3 u_goffset;\nuniform float u_cellSize;\nuniform int u_texLength;\nuniform int u_g;\n\nattribute float v_id;\nuniform sampler2D u_particles;\nuniform int u_particleTexLength;\nvarying vec2 contribution;\n\nivec3 toXYZ(int idx, ivec3 count) {\n    int z = idx / (count.x * count.y);\n    int y = (idx - z * (count.x * count.y)) / count.x;\n    int x = idx - y * count.x - z * (count.x * count.y);\n\n    return ivec3(x,y,z);\n}\n\nint toFlat(ivec3 idx, ivec3 count) {\n    return idx.x + idx.y * count.x + idx.z * count.x * count.y;\n}\n\nivec3 UVtoXYZ(vec2 uv, int texLength, ivec3 count) {\n    ivec2 pIdx = ivec2(floor(float(texLength) * uv));\n    int idx = pIdx.x + pIdx.y * texLength;\n    return toXYZ(idx, count);\n}\n\nvec2 XYZtoUV(ivec3 idx, int texLength, ivec3 count) {\n    int i = toFlat(idx, count);\n    int v = i / texLength;\n    int u = i - v * texLength;\n    return (vec2(u, v) + 0.5) / float(texLength);\n}\n\nvec4 gridAt(sampler2D grid, ivec3 idx, ivec3 count, int texLength) {\n    vec2 uv = XYZtoUV(idx, texLength, count);\n    \n    return texture2D(grid, uv);\n}\n\nfloat gridComponentAt(sampler2D grid, ivec3 idx, ivec3 count, int texLength, int c) {\n    vec2 uv = XYZtoUV(idx, texLength, count);\n    \n    if (c == 0) return texture2D(grid, uv)[0];\n    if (c == 1) return texture2D(grid, uv)[1];\n    if (c == 2) return texture2D(grid, uv)[2];\n    if (c == 3) return texture2D(grid, uv)[3];\n    return 0.0;\n}\n\nbool checkIdx(ivec3 idx, ivec3 count) {\n    return all(greaterThanEqual(idx, ivec3(0,0,0))) && all(lessThan(idx, count));\n}\n\nivec3 clampIdx(ivec3 idx, ivec3 low, ivec3 high) {\n    return ivec3(clamp(vec3(idx), vec3(low), vec3(high)));\n}\n\nvec3 fractionalIndexOf(vec3 pos, vec3 min, float cellSize) {\n    return (pos - min) / cellSize;\n}\n\nivec3 indexOf(vec3 pos, vec3 min, float cellSize) {\n    return ivec3(floor(fractionalIndexOf(pos, min, cellSize)));\n}\n\nvec3 positionOf(ivec3 idx, vec3 min, float cellSize) {\n    return vec3(idx)*cellSize + min;\n}\n\n// Scatter and gather must clamp to the same staggered face lattice.\nvec3 faceIndex(vec3 pos, vec3 min, vec3 offset, ivec3 count, float cellSize) {\n    vec3 fIdx = fractionalIndexOf(pos, min, cellSize) + offset;\n    return clamp(fIdx, vec3(0.0), vec3(count - 1) - ceil(abs(offset)));\n}\n\nvec4 gridInterpolate(sampler2D grid, vec3 pos, vec3 min, vec3 offset, ivec3 count, int texLength, float cellSize) {\n    \n    vec3 fIdx = faceIndex(pos, min, offset, count, cellSize);\n    vec3 l = floor(fIdx);\n    vec3 U = ceil(fIdx);\n\n    vec4 lll = gridAt(grid, ivec3(l.x, l.y, l.z), count, texLength);\n    vec4 llU = gridAt(grid, ivec3(l.x, l.y, U.z), count, texLength);\n    vec4 lUl = gridAt(grid, ivec3(l.x, U.y, l.z), count, texLength);\n    vec4 lUU = gridAt(grid, ivec3(l.x, U.y, U.z), count, texLength);\n    vec4 Ull = gridAt(grid, ivec3(U.x, l.y, l.z), count, texLength);\n    vec4 UlU = gridAt(grid, ivec3(U.x, l.y, U.z), count, texLength);\n    vec4 UUl = gridAt(grid, ivec3(U.x, U.y, l.z), count, texLength);\n    vec4 UUU = gridAt(grid, ivec3(U.x, U.y, U.z), count, texLength);\n\n    vec4 k1 = l.z == U.z ? lll : (U.z - fIdx.z) * lll + (fIdx.z - l.z) * llU;\n    vec4 k2 = l.z == U.z ? lUl : (U.z - fIdx.z) * lUl + (fIdx.z - l.z) * lUU;\n    vec4 k3 = l.z == U.z ? Ull : (U.z - fIdx.z) * Ull + (fIdx.z - l.z) * UlU;\n    vec4 k4 = l.z == U.z ? UUl : (U.z - fIdx.z) * UUl + (fIdx.z - l.z) * UUU;\n\n    vec4 j1 = l.y == U.y ? k1 : (U.y - fIdx.y) * k1 + (fIdx.y - l.y) * k2;\n    vec4 j2 = l.y == U.y ? k3 : (U.y - fIdx.y) * k3 + (fIdx.y - l.y) * k4;\n\n    return l.x == U.x ? j1 : (U.x - fIdx.x) * j1 + (fIdx.x - l.x) * j2;\n}\n\nfloat gridComponentInterpolate(sampler2D grid, vec3 pos, vec3 min, vec3 offset, ivec3 count, int texLength, float cellSize, int c) {\n    \n    vec3 fIdx = faceIndex(pos, min, offset, count, cellSize);\n    vec3 l = floor(fIdx);\n    vec3 U = ceil(fIdx);\n\n    float lll = gridComponentAt(grid, ivec3(l.x, l.y, l.z), count, texLength, c);\n    float llU = gridComponentAt(grid, ivec3(l.x, l.y, U.z), count, texLength, c);\n    float lUl = gridComponentAt(grid, ivec3(l.x, U.y, l.z), count, texLength, c);\n    float lUU = gridComponentAt(grid, ivec3(l.x, U.y, U.z), count, texLength, c);\n    float Ull = gridComponentAt(grid, ivec3(U.x, l.y, l.z), count, texLength, c);\n    float UlU = gridComponentAt(grid, ivec3(U.x, l.y, U.z), count, texLength, c);\n    float UUl = gridComponentAt(grid, ivec3(U.x, U.y, l.z), count, texLength, c);\n    float UUU = gridComponentAt(grid, ivec3(U.x, U.y, U.z), count, texLength, c);\n\n    float k1 = l.z == U.z ? lll : (U.z - fIdx.z) * lll + (fIdx.z - l.z) * llU;\n    float k2 = l.z == U.z ? lUl : (U.z - fIdx.z) * lUl + (fIdx.z - l.z) * lUU;\n    float k3 = l.z == U.z ? Ull : (U.z - fIdx.z) * Ull + (fIdx.z - l.z) * UlU;\n    float k4 = l.z == U.z ? UUl : (U.z - fIdx.z) * UUl + (fIdx.z - l.z) * UUU;\n\n    float j1 = l.y == U.y ? k1 : (U.y - fIdx.y) * k1 + (fIdx.y - l.y) * k2;\n    float j2 = l.y == U.y ? k3 : (U.y - fIdx.y) * k3 + (fIdx.y - l.y) * k4;\n\n    return l.x == U.x ? j1 : (U.x - fIdx.x) * j1 + (fIdx.x - l.x) * j2;\n}\n\nvoid main() {\n    int pixel = int(v_id) * 2;\n    int row = pixel / u_particleTexLength;\n    vec2 uv = (vec2(pixel - row * u_particleTexLength, row) + 0.5) / float(u_particleTexLength);\n    vec3 pos = texture2D(u_particles, uv).rgb;\n    vec3 axis = u_g == 0 ? vec3(1,0,0) : (u_g == 1 ? vec3(0,1,0) : vec3(0,0,1));\n    vec3 offset = 0.5 * (1.0 - axis);\n\n    // Deposit at the eight corners used by trilinear interpolation.\n    vec3 face = faceIndex(pos, u_min, -offset, u_count, u_cellSize);\n    ivec3 idx = ivec3(floor(face)) + u_goffset;\n    vec3 weights = 1.0 - abs(face - vec3(idx));\n    float weight = weights.x * weights.y * weights.z;\n    gl_PointSize = 1.0;\n    if (weight <= 0.0 || !checkIdx(idx, u_count - 1 + ivec3(axis))) {\n        gl_Position = vec4(2,2,0,1);\n        return;\n    }\n\n    // Position and velocity occupy adjacent texels in an even-width texture.\n    vec3 velocity = texture2D(u_particles, uv + vec2(1.0 / float(u_particleTexLength), 0)).rgb;\n    contribution = vec2(weight * dot(velocity, axis), weight);\n    gl_Position = vec4(XYZtoUV(idx, u_texLength, u_count) * 2.0 - 1.0, 0.0, 1.0);\n}\n"
+
+/***/ }),
+/* 20 */
+/***/ (function(module, exports) {
+
+	module.exports = "precision highp float;\n\nvarying vec2 contribution;\n\nvoid main() {\n    gl_FragColor = vec4(contribution, 0.0, 0.0);\n}\n"
+
+/***/ }),
+/* 21 */
+/***/ (function(module, exports) {
 
 	module.exports = "\nattribute vec2 v_pos;\n\nvarying vec2 f_uv;\n\n void main() {\n     f_uv = v_pos * 0.5 + 0.5;\n     gl_Position = vec4(v_pos, 0.0, 1.0);\n }"
 
-/***/ },
-/* 29 */
-/***/ function(module, exports) {
+/***/ }),
+/* 22 */
+/***/ (function(module, exports) {
 
-	module.exports = "\nprecision highp float;\n\nvarying vec2 f_uv;\n\nvoid main() {\n    gl_FragColor = vec4(0,0,0,0);\n}"
+	module.exports = "precision highp float;\n\nuniform sampler2D u_sumX;\nuniform sampler2D u_sumY;\nuniform sampler2D u_sumZ;\nvarying vec2 f_uv;\n\nfloat average(vec2 sums) {\n    return sums.y > 0.0 ? sums.x / sums.y : 0.0;\n}\n\nvoid main() {\n    gl_FragColor = vec4(average(texture2D(u_sumX, f_uv).rg),\n                        average(texture2D(u_sumY, f_uv).rg),\n                        average(texture2D(u_sumZ, f_uv).rg), 0.0);\n}\n"
 
-/***/ },
-/* 30 */
-/***/ function(module, exports) {
-
-	module.exports = "\nuniform vec3 u_min;\nuniform ivec3 u_count;\nuniform ivec3 u_goffset;\nuniform float u_cellSize;\nuniform int u_texLength;\nuniform int u_g;\nuniform bool u_weights;\n\nattribute float v_id;\nuniform sampler2D u_particles;\nuniform int u_particleTexLength;\nvarying float keep;\n\nvarying vec4 vel;\n\nivec3 toXYZ(int idx, ivec3 count) {\n    int z = idx / (count.x * count.y);\n    int y = (idx - z * (count.x * count.y)) / count.x;\n    int x = idx - y * count.x - z * (count.x * count.y);\n\n    return ivec3(x,y,z);\n}\n\nint toFlat(ivec3 idx, ivec3 count) {\n    return idx.x + idx.y * count.x + idx.z * count.x * count.y;\n}\n\nivec3 UVtoXYZ(vec2 uv, int texLength, ivec3 count) {\n    ivec2 pIdx = ivec2(floor(float(texLength) * uv));\n    int idx = pIdx.x + pIdx.y * texLength;\n    return toXYZ(idx, count);\n}\n\nvec2 XYZtoUV(ivec3 idx, int texLength, ivec3 count) {\n    int i = toFlat(idx, count);\n    int v = i / texLength;\n    int u = i - v * texLength;\n    return (vec2(u, v) + 0.01) / float(texLength);\n}\n\nvec4 gridAt(sampler2D grid, ivec3 idx, ivec3 count, int texLength) {\n    vec2 uv = XYZtoUV(idx, texLength, count);\n    \n    return texture2D(grid, uv);\n}\n\nfloat gridComponentAt(sampler2D grid, ivec3 idx, ivec3 count, int texLength, int c) {\n    vec2 uv = XYZtoUV(idx, texLength, count);\n    \n    if (c == 0) return texture2D(grid, uv)[0];\n    if (c == 1) return texture2D(grid, uv)[1];\n    if (c == 2) return texture2D(grid, uv)[2];\n    if (c == 3) return texture2D(grid, uv)[3];\n    return 0.0;\n}\n\nbool checkIdx(ivec3 idx, ivec3 count) {\n    return all(greaterThanEqual(idx, ivec3(0,0,0))) && all(lessThan(idx, count));\n}\n\nivec3 clampIdx(ivec3 idx, ivec3 low, ivec3 high) {\n    return ivec3(clamp(vec3(idx), vec3(low), vec3(high)));\n}\n\nvec3 fractionalIndexOf(vec3 pos, vec3 min, float cellSize) {\n    return (pos - min) / cellSize;\n}\n\nivec3 indexOf(vec3 pos, vec3 min, float cellSize) {\n    return ivec3(floor(fractionalIndexOf(pos, min, cellSize)));\n}\n\nvec3 positionOf(ivec3 idx, vec3 min, float cellSize) {\n    return vec3(idx)*cellSize + min;\n}\n\nvec4 gridInterpolate(sampler2D grid, vec3 pos, vec3 min, vec3 offset, ivec3 count, int texLength, float cellSize) {\n    \n    vec3 fIdx = fractionalIndexOf(pos, min, cellSize) + offset;\n    fIdx = clamp(fIdx, vec3(0,0,0), fIdx);\n    vec3 l = clamp(floor(fIdx), vec3(0,0,0), vec3(count - 1));\n    vec3 U = clamp(ceil(fIdx), vec3(0,0,0), vec3(count - 1));\n\n    vec4 lll = gridAt(grid, ivec3(l.x, l.y, l.z), count, texLength);\n    vec4 llU = gridAt(grid, ivec3(l.x, l.y, U.z), count, texLength);\n    vec4 lUl = gridAt(grid, ivec3(l.x, U.y, l.z), count, texLength);\n    vec4 lUU = gridAt(grid, ivec3(l.x, U.y, U.z), count, texLength);\n    vec4 Ull = gridAt(grid, ivec3(U.x, l.y, l.z), count, texLength);\n    vec4 UlU = gridAt(grid, ivec3(U.x, l.y, U.z), count, texLength);\n    vec4 UUl = gridAt(grid, ivec3(U.x, U.y, l.z), count, texLength);\n    vec4 UUU = gridAt(grid, ivec3(U.x, U.y, U.z), count, texLength);\n\n    vec4 k1 = l.z == U.z ? lll : (U.z - fIdx.z) * lll + (fIdx.z - l.z) * llU;\n    vec4 k2 = l.z == U.z ? lUl : (U.z - fIdx.z) * lUl + (fIdx.z - l.z) * lUU;\n    vec4 k3 = l.z == U.z ? Ull : (U.z - fIdx.z) * Ull + (fIdx.z - l.z) * UlU;\n    vec4 k4 = l.z == U.z ? UUl : (U.z - fIdx.z) * UUl + (fIdx.z - l.z) * UUU;\n\n    vec4 j1 = l.y == U.y ? k1 : (U.y - fIdx.y) * k1 + (fIdx.y - l.y) * k2;\n    vec4 j2 = l.y == U.y ? k3 : (U.y - fIdx.y) * k3 + (fIdx.y - l.y) * k4;\n\n    return l.x == U.x ? j1 : (U.x - fIdx.x) * j1 + (fIdx.x - l.x) * j2;\n}\n\nfloat gridComponentInterpolate(sampler2D grid, vec3 pos, vec3 min, vec3 offset, ivec3 count, int texLength, float cellSize, int c) {\n    \n    vec3 fIdx = fractionalIndexOf(pos, min, cellSize) + offset;\n    fIdx = clamp(fIdx, vec3(0,0,0), fIdx);\n    vec3 l = clamp(floor(fIdx), vec3(0,0,0), vec3(count - 1));\n    vec3 U = clamp(ceil(fIdx), vec3(0,0,0), vec3(count - 1));\n\n    float lll = gridComponentAt(grid, ivec3(l.x, l.y, l.z), count, texLength, c);\n    float llU = gridComponentAt(grid, ivec3(l.x, l.y, U.z), count, texLength, c);\n    float lUl = gridComponentAt(grid, ivec3(l.x, U.y, l.z), count, texLength, c);\n    float lUU = gridComponentAt(grid, ivec3(l.x, U.y, U.z), count, texLength, c);\n    float Ull = gridComponentAt(grid, ivec3(U.x, l.y, l.z), count, texLength, c);\n    float UlU = gridComponentAt(grid, ivec3(U.x, l.y, U.z), count, texLength, c);\n    float UUl = gridComponentAt(grid, ivec3(U.x, U.y, l.z), count, texLength, c);\n    float UUU = gridComponentAt(grid, ivec3(U.x, U.y, U.z), count, texLength, c);\n\n    float k1 = l.z == U.z ? lll : (U.z - fIdx.z) * lll + (fIdx.z - l.z) * llU;\n    float k2 = l.z == U.z ? lUl : (U.z - fIdx.z) * lUl + (fIdx.z - l.z) * lUU;\n    float k3 = l.z == U.z ? Ull : (U.z - fIdx.z) * Ull + (fIdx.z - l.z) * UlU;\n    float k4 = l.z == U.z ? UUl : (U.z - fIdx.z) * UUl + (fIdx.z - l.z) * UUU;\n\n    float j1 = l.y == U.y ? k1 : (U.y - fIdx.y) * k1 + (fIdx.y - l.y) * k2;\n    float j2 = l.y == U.y ? k3 : (U.y - fIdx.y) * k3 + (fIdx.y - l.y) * k4;\n\n    return l.x == U.x ? j1 : (U.x - fIdx.x) * j1 + (fIdx.x - l.x) * j2;\n}\n\nvoid main() {\n    keep = 1.0;\n\n    int pIdx = int(v_id) * 2;\n    int vIdx = int(v_id) * 2 + 1;\n\n    int pV = pIdx / u_particleTexLength;\n    int pU = pIdx - pV * u_particleTexLength;\n\n    int vV = vIdx / u_particleTexLength;\n    int vU = vIdx - vV * u_particleTexLength;\n\n    vec2 pUV = (vec2(pU, pV) + 0.01) / float(u_particleTexLength);\n    vec2 vUV = (vec2(vU, vV) + 0.01) / float(u_particleTexLength);\n\n    vec3 v_pos = texture2D(u_particles, pUV).rgb;\n    vec3 v_vel = texture2D(u_particles, vUV).rgb;\n\n    vec3 cellOffset = vec3(0.5, 0.5, 0.5);\n    if (u_g == 0) {\n        cellOffset[0] = 0.0;\n    } else if (u_g == 1) {\n        cellOffset[1] = 0.0;\n    } else if (u_g == 2) {\n        cellOffset[2] = 0.0;\n    }\n    \n    vec3 fIdx = (v_pos - u_min) / u_cellSize;\n    ivec3 iIdx = ivec3(floor(fIdx)) + u_goffset;\n\n    if (\n        any(lessThan(fIdx, vec3(0,0,0))) || \n        any(greaterThanEqual(fIdx, floor(vec3(u_count) - cellOffset))) ||\n        any(lessThan(vec3(iIdx), vec3(0,0,0))) || \n        any(greaterThanEqual(vec3(iIdx), floor(vec3(u_count) - cellOffset)))\n    ) {   \n        keep = 0.0;\n        return;\n    }\n\n    float d = distance(fIdx, vec3(iIdx) + cellOffset);\n    float weight = max(1.0 - d*d / 2.0, 0.0);\n\n    vel = vec4(0.0, 0.0, 0.0, 0.0);\n    if (u_g == 0) {\n        if (u_weights) {\n            vel[0] = weight;\n        } else {\n            vel[0] = weight * v_vel.x;\n        }\n    } else if (u_g == 1) {\n        if (u_weights) {\n            vel[1] = weight;\n        } else {\n            vel[1] = weight * v_vel.y;\n        }\n    } else if (u_g == 2) {\n        if (u_weights) {\n            vel[2] = weight;\n        } else {\n            vel[2] = weight * v_vel.z;\n        }\n    }\n\n    int flatIdx = toFlat(iIdx, u_count);\n\n    int t = flatIdx / u_texLength;\n    int s = flatIdx - t * u_texLength;\n    vec2 st = (vec2(s, t) + 0.01) / float(u_texLength);\n\n    gl_Position = vec4(st * 2.0 - 1.0, -1.0, 1.0);\n    gl_PointSize = 1.0;\n}"
-
-/***/ },
-/* 31 */
-/***/ function(module, exports) {
-
-	module.exports = "\nprecision highp float;\n\nvarying vec4 vel;\nvarying float keep;\n\nvoid main() {\n    if (keep == 0.0) discard;\n    gl_FragColor = vel;\n}"
-
-/***/ },
-/* 32 */
-/***/ function(module, exports) {
-
-	module.exports = "\nprecision highp float;\n\nuniform sampler2D gU_old;\nuniform sampler2D u_counts;\nuniform float u_t;\n\nvarying vec2 f_uv;\n\nvoid main() {\n    vec4 col = texture2D(gU_old, f_uv);\n    vec4 counts = texture2D(u_counts, f_uv);\n\n    if (counts.x > 0.0) col.x /= counts.x;\n    if (counts.y > 0.0) col.y /= counts.y;\n    if (counts.z > 0.0) col.z /= counts.z;\n\n    gl_FragColor = col;\n}"
-
-/***/ },
-/* 33 */
-/***/ function(module, exports) {
+/***/ }),
+/* 23 */
+/***/ (function(module, exports) {
 
 	module.exports = "\nprecision highp float;\n\nuniform sampler2D u_grid;\n\nvarying vec2 f_uv;\n\nvoid main() {\n    gl_FragColor = texture2D(u_grid, f_uv);\n}"
 
-/***/ },
-/* 34 */
-/***/ function(module, exports) {
+/***/ }),
+/* 24 */
+/***/ (function(module, exports) {
 
-	module.exports = "\nprecision highp float;\n\nuniform sampler2D gU_old;\nuniform float u_t;\n\nuniform sampler2D u_types;\nuniform int u_texLength;\nuniform ivec3 u_count;\n\nvarying vec2 f_uv;\n\nivec3 toXYZ(int idx, ivec3 count) {\n    int z = idx / (count.x * count.y);\n    int y = (idx - z * (count.x * count.y)) / count.x;\n    int x = idx - y * count.x - z * (count.x * count.y);\n\n    return ivec3(x,y,z);\n}\n\nint toFlat(ivec3 idx, ivec3 count) {\n    return idx.x + idx.y * count.x + idx.z * count.x * count.y;\n}\n\nivec3 UVtoXYZ(vec2 uv, int texLength, ivec3 count) {\n    ivec2 pIdx = ivec2(floor(float(texLength) * uv));\n    int idx = pIdx.x + pIdx.y * texLength;\n    return toXYZ(idx, count);\n}\n\nvec2 XYZtoUV(ivec3 idx, int texLength, ivec3 count) {\n    int i = toFlat(idx, count);\n    int v = i / texLength;\n    int u = i - v * texLength;\n    return (vec2(u, v) + 0.01) / float(texLength);\n}\n\nvec4 gridAt(sampler2D grid, ivec3 idx, ivec3 count, int texLength) {\n    vec2 uv = XYZtoUV(idx, texLength, count);\n    \n    return texture2D(grid, uv);\n}\n\nfloat gridComponentAt(sampler2D grid, ivec3 idx, ivec3 count, int texLength, int c) {\n    vec2 uv = XYZtoUV(idx, texLength, count);\n    \n    if (c == 0) return texture2D(grid, uv)[0];\n    if (c == 1) return texture2D(grid, uv)[1];\n    if (c == 2) return texture2D(grid, uv)[2];\n    if (c == 3) return texture2D(grid, uv)[3];\n    return 0.0;\n}\n\nbool checkIdx(ivec3 idx, ivec3 count) {\n    return all(greaterThanEqual(idx, ivec3(0,0,0))) && all(lessThan(idx, count));\n}\n\nivec3 clampIdx(ivec3 idx, ivec3 low, ivec3 high) {\n    return ivec3(clamp(vec3(idx), vec3(low), vec3(high)));\n}\n\nvec3 fractionalIndexOf(vec3 pos, vec3 min, float cellSize) {\n    return (pos - min) / cellSize;\n}\n\nivec3 indexOf(vec3 pos, vec3 min, float cellSize) {\n    return ivec3(floor(fractionalIndexOf(pos, min, cellSize)));\n}\n\nvec3 positionOf(ivec3 idx, vec3 min, float cellSize) {\n    return vec3(idx)*cellSize + min;\n}\n\nvec4 gridInterpolate(sampler2D grid, vec3 pos, vec3 min, vec3 offset, ivec3 count, int texLength, float cellSize) {\n    \n    vec3 fIdx = fractionalIndexOf(pos, min, cellSize) + offset;\n    fIdx = clamp(fIdx, vec3(0,0,0), fIdx);\n    vec3 l = clamp(floor(fIdx), vec3(0,0,0), vec3(count - 1));\n    vec3 U = clamp(ceil(fIdx), vec3(0,0,0), vec3(count - 1));\n\n    vec4 lll = gridAt(grid, ivec3(l.x, l.y, l.z), count, texLength);\n    vec4 llU = gridAt(grid, ivec3(l.x, l.y, U.z), count, texLength);\n    vec4 lUl = gridAt(grid, ivec3(l.x, U.y, l.z), count, texLength);\n    vec4 lUU = gridAt(grid, ivec3(l.x, U.y, U.z), count, texLength);\n    vec4 Ull = gridAt(grid, ivec3(U.x, l.y, l.z), count, texLength);\n    vec4 UlU = gridAt(grid, ivec3(U.x, l.y, U.z), count, texLength);\n    vec4 UUl = gridAt(grid, ivec3(U.x, U.y, l.z), count, texLength);\n    vec4 UUU = gridAt(grid, ivec3(U.x, U.y, U.z), count, texLength);\n\n    vec4 k1 = l.z == U.z ? lll : (U.z - fIdx.z) * lll + (fIdx.z - l.z) * llU;\n    vec4 k2 = l.z == U.z ? lUl : (U.z - fIdx.z) * lUl + (fIdx.z - l.z) * lUU;\n    vec4 k3 = l.z == U.z ? Ull : (U.z - fIdx.z) * Ull + (fIdx.z - l.z) * UlU;\n    vec4 k4 = l.z == U.z ? UUl : (U.z - fIdx.z) * UUl + (fIdx.z - l.z) * UUU;\n\n    vec4 j1 = l.y == U.y ? k1 : (U.y - fIdx.y) * k1 + (fIdx.y - l.y) * k2;\n    vec4 j2 = l.y == U.y ? k3 : (U.y - fIdx.y) * k3 + (fIdx.y - l.y) * k4;\n\n    return l.x == U.x ? j1 : (U.x - fIdx.x) * j1 + (fIdx.x - l.x) * j2;\n}\n\nfloat gridComponentInterpolate(sampler2D grid, vec3 pos, vec3 min, vec3 offset, ivec3 count, int texLength, float cellSize, int c) {\n    \n    vec3 fIdx = fractionalIndexOf(pos, min, cellSize) + offset;\n    fIdx = clamp(fIdx, vec3(0,0,0), fIdx);\n    vec3 l = clamp(floor(fIdx), vec3(0,0,0), vec3(count - 1));\n    vec3 U = clamp(ceil(fIdx), vec3(0,0,0), vec3(count - 1));\n\n    float lll = gridComponentAt(grid, ivec3(l.x, l.y, l.z), count, texLength, c);\n    float llU = gridComponentAt(grid, ivec3(l.x, l.y, U.z), count, texLength, c);\n    float lUl = gridComponentAt(grid, ivec3(l.x, U.y, l.z), count, texLength, c);\n    float lUU = gridComponentAt(grid, ivec3(l.x, U.y, U.z), count, texLength, c);\n    float Ull = gridComponentAt(grid, ivec3(U.x, l.y, l.z), count, texLength, c);\n    float UlU = gridComponentAt(grid, ivec3(U.x, l.y, U.z), count, texLength, c);\n    float UUl = gridComponentAt(grid, ivec3(U.x, U.y, l.z), count, texLength, c);\n    float UUU = gridComponentAt(grid, ivec3(U.x, U.y, U.z), count, texLength, c);\n\n    float k1 = l.z == U.z ? lll : (U.z - fIdx.z) * lll + (fIdx.z - l.z) * llU;\n    float k2 = l.z == U.z ? lUl : (U.z - fIdx.z) * lUl + (fIdx.z - l.z) * lUU;\n    float k3 = l.z == U.z ? Ull : (U.z - fIdx.z) * Ull + (fIdx.z - l.z) * UlU;\n    float k4 = l.z == U.z ? UUl : (U.z - fIdx.z) * UUl + (fIdx.z - l.z) * UUU;\n\n    float j1 = l.y == U.y ? k1 : (U.y - fIdx.y) * k1 + (fIdx.y - l.y) * k2;\n    float j2 = l.y == U.y ? k3 : (U.y - fIdx.y) * k3 + (fIdx.y - l.y) * k4;\n\n    return l.x == U.x ? j1 : (U.x - fIdx.x) * j1 + (fIdx.x - l.x) * j2;\n}\n\nvoid main() {\n\n    ivec3 idx = UVtoXYZ(f_uv, u_texLength, u_count);\n\n    // if (!checkIdx(idx, u_count)) {\n    //     discard;\n    // }\n    vec4 col = texture2D(gU_old, f_uv);\n\n    for (int i = -1; i <= 1; ++i) {\n        for (int j = -1; j <= 1; ++j) {\n            for (int k = -1; k <= 1; ++k) {\n                if (checkIdx(idx + ivec3(i,j,k), u_count - 1) && gridComponentAt(u_types, idx + ivec3(i,j,k), u_count, u_texLength, 0) == 1.0) {\n                    \n                    col.g -= 9.81 * u_t;// / 10.0;\n                    gl_FragColor = vec4(col.rgb, 1.0);\n                    return;\n                }\n            }\n        }  \n    }\n    // discard;\n    // col.g -= 9.81 * u_t;\n    gl_FragColor = col;\n}"
+	module.exports = "\nprecision highp float;\n\nuniform sampler2D gU_old;\nuniform float u_t;\n\nuniform sampler2D u_types;\nuniform int u_texLength;\nuniform ivec3 u_count;\n\nvarying vec2 f_uv;\n\nivec3 toXYZ(int idx, ivec3 count) {\n    int z = idx / (count.x * count.y);\n    int y = (idx - z * (count.x * count.y)) / count.x;\n    int x = idx - y * count.x - z * (count.x * count.y);\n\n    return ivec3(x,y,z);\n}\n\nint toFlat(ivec3 idx, ivec3 count) {\n    return idx.x + idx.y * count.x + idx.z * count.x * count.y;\n}\n\nivec3 UVtoXYZ(vec2 uv, int texLength, ivec3 count) {\n    ivec2 pIdx = ivec2(floor(float(texLength) * uv));\n    int idx = pIdx.x + pIdx.y * texLength;\n    return toXYZ(idx, count);\n}\n\nvec2 XYZtoUV(ivec3 idx, int texLength, ivec3 count) {\n    int i = toFlat(idx, count);\n    int v = i / texLength;\n    int u = i - v * texLength;\n    return (vec2(u, v) + 0.5) / float(texLength);\n}\n\nvec4 gridAt(sampler2D grid, ivec3 idx, ivec3 count, int texLength) {\n    vec2 uv = XYZtoUV(idx, texLength, count);\n    \n    return texture2D(grid, uv);\n}\n\nfloat gridComponentAt(sampler2D grid, ivec3 idx, ivec3 count, int texLength, int c) {\n    vec2 uv = XYZtoUV(idx, texLength, count);\n    \n    if (c == 0) return texture2D(grid, uv)[0];\n    if (c == 1) return texture2D(grid, uv)[1];\n    if (c == 2) return texture2D(grid, uv)[2];\n    if (c == 3) return texture2D(grid, uv)[3];\n    return 0.0;\n}\n\nbool checkIdx(ivec3 idx, ivec3 count) {\n    return all(greaterThanEqual(idx, ivec3(0,0,0))) && all(lessThan(idx, count));\n}\n\nivec3 clampIdx(ivec3 idx, ivec3 low, ivec3 high) {\n    return ivec3(clamp(vec3(idx), vec3(low), vec3(high)));\n}\n\nvec3 fractionalIndexOf(vec3 pos, vec3 min, float cellSize) {\n    return (pos - min) / cellSize;\n}\n\nivec3 indexOf(vec3 pos, vec3 min, float cellSize) {\n    return ivec3(floor(fractionalIndexOf(pos, min, cellSize)));\n}\n\nvec3 positionOf(ivec3 idx, vec3 min, float cellSize) {\n    return vec3(idx)*cellSize + min;\n}\n\n// Scatter and gather must clamp to the same staggered face lattice.\nvec3 faceIndex(vec3 pos, vec3 min, vec3 offset, ivec3 count, float cellSize) {\n    vec3 fIdx = fractionalIndexOf(pos, min, cellSize) + offset;\n    return clamp(fIdx, vec3(0.0), vec3(count - 1) - ceil(abs(offset)));\n}\n\nvec4 gridInterpolate(sampler2D grid, vec3 pos, vec3 min, vec3 offset, ivec3 count, int texLength, float cellSize) {\n    \n    vec3 fIdx = faceIndex(pos, min, offset, count, cellSize);\n    vec3 l = floor(fIdx);\n    vec3 U = ceil(fIdx);\n\n    vec4 lll = gridAt(grid, ivec3(l.x, l.y, l.z), count, texLength);\n    vec4 llU = gridAt(grid, ivec3(l.x, l.y, U.z), count, texLength);\n    vec4 lUl = gridAt(grid, ivec3(l.x, U.y, l.z), count, texLength);\n    vec4 lUU = gridAt(grid, ivec3(l.x, U.y, U.z), count, texLength);\n    vec4 Ull = gridAt(grid, ivec3(U.x, l.y, l.z), count, texLength);\n    vec4 UlU = gridAt(grid, ivec3(U.x, l.y, U.z), count, texLength);\n    vec4 UUl = gridAt(grid, ivec3(U.x, U.y, l.z), count, texLength);\n    vec4 UUU = gridAt(grid, ivec3(U.x, U.y, U.z), count, texLength);\n\n    vec4 k1 = l.z == U.z ? lll : (U.z - fIdx.z) * lll + (fIdx.z - l.z) * llU;\n    vec4 k2 = l.z == U.z ? lUl : (U.z - fIdx.z) * lUl + (fIdx.z - l.z) * lUU;\n    vec4 k3 = l.z == U.z ? Ull : (U.z - fIdx.z) * Ull + (fIdx.z - l.z) * UlU;\n    vec4 k4 = l.z == U.z ? UUl : (U.z - fIdx.z) * UUl + (fIdx.z - l.z) * UUU;\n\n    vec4 j1 = l.y == U.y ? k1 : (U.y - fIdx.y) * k1 + (fIdx.y - l.y) * k2;\n    vec4 j2 = l.y == U.y ? k3 : (U.y - fIdx.y) * k3 + (fIdx.y - l.y) * k4;\n\n    return l.x == U.x ? j1 : (U.x - fIdx.x) * j1 + (fIdx.x - l.x) * j2;\n}\n\nfloat gridComponentInterpolate(sampler2D grid, vec3 pos, vec3 min, vec3 offset, ivec3 count, int texLength, float cellSize, int c) {\n    \n    vec3 fIdx = faceIndex(pos, min, offset, count, cellSize);\n    vec3 l = floor(fIdx);\n    vec3 U = ceil(fIdx);\n\n    float lll = gridComponentAt(grid, ivec3(l.x, l.y, l.z), count, texLength, c);\n    float llU = gridComponentAt(grid, ivec3(l.x, l.y, U.z), count, texLength, c);\n    float lUl = gridComponentAt(grid, ivec3(l.x, U.y, l.z), count, texLength, c);\n    float lUU = gridComponentAt(grid, ivec3(l.x, U.y, U.z), count, texLength, c);\n    float Ull = gridComponentAt(grid, ivec3(U.x, l.y, l.z), count, texLength, c);\n    float UlU = gridComponentAt(grid, ivec3(U.x, l.y, U.z), count, texLength, c);\n    float UUl = gridComponentAt(grid, ivec3(U.x, U.y, l.z), count, texLength, c);\n    float UUU = gridComponentAt(grid, ivec3(U.x, U.y, U.z), count, texLength, c);\n\n    float k1 = l.z == U.z ? lll : (U.z - fIdx.z) * lll + (fIdx.z - l.z) * llU;\n    float k2 = l.z == U.z ? lUl : (U.z - fIdx.z) * lUl + (fIdx.z - l.z) * lUU;\n    float k3 = l.z == U.z ? Ull : (U.z - fIdx.z) * Ull + (fIdx.z - l.z) * UlU;\n    float k4 = l.z == U.z ? UUl : (U.z - fIdx.z) * UUl + (fIdx.z - l.z) * UUU;\n\n    float j1 = l.y == U.y ? k1 : (U.y - fIdx.y) * k1 + (fIdx.y - l.y) * k2;\n    float j2 = l.y == U.y ? k3 : (U.y - fIdx.y) * k3 + (fIdx.y - l.y) * k4;\n\n    return l.x == U.x ? j1 : (U.x - fIdx.x) * j1 + (fIdx.x - l.x) * j2;\n}\n\nvoid main() {\n\n    ivec3 idx = UVtoXYZ(f_uv, u_texLength, u_count);\n\n    // if (!checkIdx(idx, u_count)) {\n    //     discard;\n    // }\n    vec4 col = texture2D(gU_old, f_uv);\n\n    for (int i = -1; i <= 1; ++i) {\n        for (int j = -1; j <= 1; ++j) {\n            for (int k = -1; k <= 1; ++k) {\n                if (checkIdx(idx + ivec3(i,j,k), u_count - 1) && gridComponentAt(u_types, idx + ivec3(i,j,k), u_count, u_texLength, 0) == 1.0) {\n                    \n                    col.g -= 9.81 * u_t;// / 10.0;\n                    gl_FragColor = vec4(col.rgb, 1.0);\n                    return;\n                }\n            }\n        }  \n    }\n    // discard;\n    // col.g -= 9.81 * u_t;\n    gl_FragColor = col;\n}"
 
-/***/ },
-/* 35 */
-/***/ function(module, exports) {
+/***/ }),
+/* 25 */
+/***/ (function(module, exports) {
 
-	module.exports = "\nuniform vec3 u_min;\nuniform ivec3 u_count;\nuniform float u_cellSize;\nuniform int u_texLength;\n\nattribute float v_id;\nuniform sampler2D u_particles;\nuniform int u_particleTexLength;\nuniform bool u_near;\n\nvarying float type;\n\nivec3 toXYZ(int idx, ivec3 count) {\n    int z = idx / (count.x * count.y);\n    int y = (idx - z * (count.x * count.y)) / count.x;\n    int x = idx - y * count.x - z * (count.x * count.y);\n\n    return ivec3(x,y,z);\n}\n\nint toFlat(ivec3 idx, ivec3 count) {\n    return idx.x + idx.y * count.x + idx.z * count.x * count.y;\n}\n\nivec3 UVtoXYZ(vec2 uv, int texLength, ivec3 count) {\n    ivec2 pIdx = ivec2(floor(float(texLength) * uv));\n    int idx = pIdx.x + pIdx.y * texLength;\n    return toXYZ(idx, count);\n}\n\nvec2 XYZtoUV(ivec3 idx, int texLength, ivec3 count) {\n    int i = toFlat(idx, count);\n    int v = i / texLength;\n    int u = i - v * texLength;\n    return (vec2(u, v) + 0.01) / float(texLength);\n}\n\nvec4 gridAt(sampler2D grid, ivec3 idx, ivec3 count, int texLength) {\n    vec2 uv = XYZtoUV(idx, texLength, count);\n    \n    return texture2D(grid, uv);\n}\n\nfloat gridComponentAt(sampler2D grid, ivec3 idx, ivec3 count, int texLength, int c) {\n    vec2 uv = XYZtoUV(idx, texLength, count);\n    \n    if (c == 0) return texture2D(grid, uv)[0];\n    if (c == 1) return texture2D(grid, uv)[1];\n    if (c == 2) return texture2D(grid, uv)[2];\n    if (c == 3) return texture2D(grid, uv)[3];\n    return 0.0;\n}\n\nbool checkIdx(ivec3 idx, ivec3 count) {\n    return all(greaterThanEqual(idx, ivec3(0,0,0))) && all(lessThan(idx, count));\n}\n\nivec3 clampIdx(ivec3 idx, ivec3 low, ivec3 high) {\n    return ivec3(clamp(vec3(idx), vec3(low), vec3(high)));\n}\n\nvec3 fractionalIndexOf(vec3 pos, vec3 min, float cellSize) {\n    return (pos - min) / cellSize;\n}\n\nivec3 indexOf(vec3 pos, vec3 min, float cellSize) {\n    return ivec3(floor(fractionalIndexOf(pos, min, cellSize)));\n}\n\nvec3 positionOf(ivec3 idx, vec3 min, float cellSize) {\n    return vec3(idx)*cellSize + min;\n}\n\nvec4 gridInterpolate(sampler2D grid, vec3 pos, vec3 min, vec3 offset, ivec3 count, int texLength, float cellSize) {\n    \n    vec3 fIdx = fractionalIndexOf(pos, min, cellSize) + offset;\n    fIdx = clamp(fIdx, vec3(0,0,0), fIdx);\n    vec3 l = clamp(floor(fIdx), vec3(0,0,0), vec3(count - 1));\n    vec3 U = clamp(ceil(fIdx), vec3(0,0,0), vec3(count - 1));\n\n    vec4 lll = gridAt(grid, ivec3(l.x, l.y, l.z), count, texLength);\n    vec4 llU = gridAt(grid, ivec3(l.x, l.y, U.z), count, texLength);\n    vec4 lUl = gridAt(grid, ivec3(l.x, U.y, l.z), count, texLength);\n    vec4 lUU = gridAt(grid, ivec3(l.x, U.y, U.z), count, texLength);\n    vec4 Ull = gridAt(grid, ivec3(U.x, l.y, l.z), count, texLength);\n    vec4 UlU = gridAt(grid, ivec3(U.x, l.y, U.z), count, texLength);\n    vec4 UUl = gridAt(grid, ivec3(U.x, U.y, l.z), count, texLength);\n    vec4 UUU = gridAt(grid, ivec3(U.x, U.y, U.z), count, texLength);\n\n    vec4 k1 = l.z == U.z ? lll : (U.z - fIdx.z) * lll + (fIdx.z - l.z) * llU;\n    vec4 k2 = l.z == U.z ? lUl : (U.z - fIdx.z) * lUl + (fIdx.z - l.z) * lUU;\n    vec4 k3 = l.z == U.z ? Ull : (U.z - fIdx.z) * Ull + (fIdx.z - l.z) * UlU;\n    vec4 k4 = l.z == U.z ? UUl : (U.z - fIdx.z) * UUl + (fIdx.z - l.z) * UUU;\n\n    vec4 j1 = l.y == U.y ? k1 : (U.y - fIdx.y) * k1 + (fIdx.y - l.y) * k2;\n    vec4 j2 = l.y == U.y ? k3 : (U.y - fIdx.y) * k3 + (fIdx.y - l.y) * k4;\n\n    return l.x == U.x ? j1 : (U.x - fIdx.x) * j1 + (fIdx.x - l.x) * j2;\n}\n\nfloat gridComponentInterpolate(sampler2D grid, vec3 pos, vec3 min, vec3 offset, ivec3 count, int texLength, float cellSize, int c) {\n    \n    vec3 fIdx = fractionalIndexOf(pos, min, cellSize) + offset;\n    fIdx = clamp(fIdx, vec3(0,0,0), fIdx);\n    vec3 l = clamp(floor(fIdx), vec3(0,0,0), vec3(count - 1));\n    vec3 U = clamp(ceil(fIdx), vec3(0,0,0), vec3(count - 1));\n\n    float lll = gridComponentAt(grid, ivec3(l.x, l.y, l.z), count, texLength, c);\n    float llU = gridComponentAt(grid, ivec3(l.x, l.y, U.z), count, texLength, c);\n    float lUl = gridComponentAt(grid, ivec3(l.x, U.y, l.z), count, texLength, c);\n    float lUU = gridComponentAt(grid, ivec3(l.x, U.y, U.z), count, texLength, c);\n    float Ull = gridComponentAt(grid, ivec3(U.x, l.y, l.z), count, texLength, c);\n    float UlU = gridComponentAt(grid, ivec3(U.x, l.y, U.z), count, texLength, c);\n    float UUl = gridComponentAt(grid, ivec3(U.x, U.y, l.z), count, texLength, c);\n    float UUU = gridComponentAt(grid, ivec3(U.x, U.y, U.z), count, texLength, c);\n\n    float k1 = l.z == U.z ? lll : (U.z - fIdx.z) * lll + (fIdx.z - l.z) * llU;\n    float k2 = l.z == U.z ? lUl : (U.z - fIdx.z) * lUl + (fIdx.z - l.z) * lUU;\n    float k3 = l.z == U.z ? Ull : (U.z - fIdx.z) * Ull + (fIdx.z - l.z) * UlU;\n    float k4 = l.z == U.z ? UUl : (U.z - fIdx.z) * UUl + (fIdx.z - l.z) * UUU;\n\n    float j1 = l.y == U.y ? k1 : (U.y - fIdx.y) * k1 + (fIdx.y - l.y) * k2;\n    float j2 = l.y == U.y ? k3 : (U.y - fIdx.y) * k3 + (fIdx.y - l.y) * k4;\n\n    return l.x == U.x ? j1 : (U.x - fIdx.x) * j1 + (fIdx.x - l.x) * j2;\n}\n\nvoid main() {\n    int _type;\n    int pIdx;\n    int vIdx;\n\n    if (u_near) {\n        pIdx = (int(v_id) / 6) * 2;\n        vIdx = (int(v_id) / 6) * 2 + 1;\n\n        _type = int(v_id) - (int(v_id) / 6) * 6;\n\n    } else {\n        pIdx = int(v_id) * 2;\n        vIdx = int(v_id) * 2 + 1;\n    }\n\n    int pV = pIdx / u_particleTexLength;\n    int pU = pIdx - pV * u_particleTexLength;\n\n    int vV = vIdx / u_particleTexLength;\n    int vU = vIdx - vV * u_particleTexLength;\n\n    vec2 pUV = (vec2(pU, pV) + 0.01) / float(u_particleTexLength);\n    vec2 vUV = (vec2(vU, vV) + 0.01) / float(u_particleTexLength);\n\n    vec3 v_pos = texture2D(u_particles, pUV).rgb;\n    // vec3 v_vel = texture2D(u_particles, vUV).rgb;\n\n    ivec3 idx = indexOf(v_pos, u_min, u_cellSize);\n    idx = ivec3(clamp(vec3(idx), vec3(0,0,0), vec3(u_count - 2)));\n\n    ivec3 oldIdx = idx;\n\n    // if (type == 0) {\n\n    // } else if (type == 1) {\n    //     idx += ivec3(1, 0, 0);\n    // } else if (type == 2) {\n    //     idx -= ivec3(1, 0, 0);\n    // } else if (type == 3) {\n    //     idx += ivec3(0, 1, 0);\n    // } else if (type == 4) {\n    //     idx -= ivec3(0, 1, 0);\n    // } else if (type == 5) {\n    //     idx += ivec3(0, 0, 1);\n    // } else if (type == 6) {\n    //     idx -= ivec3(0, 0, 1);\n    // }\n\n    if (u_near) {\n        if (_type == 1) {\n            idx += ivec3(1, 0, 0);\n        } else if (_type == 2) {\n            idx -= ivec3(1, 0, 0);\n        } else if (_type == 3) {\n            idx += ivec3(0, 1, 0);\n        } else if (_type == 4) {\n            idx -= ivec3(0, 1, 0);\n        } else if (_type == 5) {\n            idx += ivec3(0, 0, 1);\n        } else if (_type == 6) {\n            idx -= ivec3(0, 0, 1);\n        }\n        type = 1.0;\n    } else {\n        type = 1.0;\n    }\n\n    if (!checkIdx(idx, u_count)) {\n        idx = oldIdx;\n    }\n\n    int flatIdx = toFlat(idx, u_count);\n    int t = flatIdx / u_texLength;\n    int s = flatIdx - t * u_texLength;\n    vec2 st = (vec2(s, t) + 0.1) / float(u_texLength);\n    gl_Position = vec4(st * 2.0 - 1.0, -1.0, 1.0);\n    gl_PointSize = 1.0;\n}"
+	module.exports = "uniform vec3 u_min;\nuniform ivec3 u_count;\nuniform float u_cellSize;\nuniform int u_texLength;\nattribute float v_id;\nuniform sampler2D u_particles;\nuniform int u_particleTexLength;\nvarying float type;\n\nivec3 toXYZ(int idx, ivec3 count) {\n    int z = idx / (count.x * count.y);\n    int y = (idx - z * (count.x * count.y)) / count.x;\n    int x = idx - y * count.x - z * (count.x * count.y);\n\n    return ivec3(x,y,z);\n}\n\nint toFlat(ivec3 idx, ivec3 count) {\n    return idx.x + idx.y * count.x + idx.z * count.x * count.y;\n}\n\nivec3 UVtoXYZ(vec2 uv, int texLength, ivec3 count) {\n    ivec2 pIdx = ivec2(floor(float(texLength) * uv));\n    int idx = pIdx.x + pIdx.y * texLength;\n    return toXYZ(idx, count);\n}\n\nvec2 XYZtoUV(ivec3 idx, int texLength, ivec3 count) {\n    int i = toFlat(idx, count);\n    int v = i / texLength;\n    int u = i - v * texLength;\n    return (vec2(u, v) + 0.5) / float(texLength);\n}\n\nvec4 gridAt(sampler2D grid, ivec3 idx, ivec3 count, int texLength) {\n    vec2 uv = XYZtoUV(idx, texLength, count);\n    \n    return texture2D(grid, uv);\n}\n\nfloat gridComponentAt(sampler2D grid, ivec3 idx, ivec3 count, int texLength, int c) {\n    vec2 uv = XYZtoUV(idx, texLength, count);\n    \n    if (c == 0) return texture2D(grid, uv)[0];\n    if (c == 1) return texture2D(grid, uv)[1];\n    if (c == 2) return texture2D(grid, uv)[2];\n    if (c == 3) return texture2D(grid, uv)[3];\n    return 0.0;\n}\n\nbool checkIdx(ivec3 idx, ivec3 count) {\n    return all(greaterThanEqual(idx, ivec3(0,0,0))) && all(lessThan(idx, count));\n}\n\nivec3 clampIdx(ivec3 idx, ivec3 low, ivec3 high) {\n    return ivec3(clamp(vec3(idx), vec3(low), vec3(high)));\n}\n\nvec3 fractionalIndexOf(vec3 pos, vec3 min, float cellSize) {\n    return (pos - min) / cellSize;\n}\n\nivec3 indexOf(vec3 pos, vec3 min, float cellSize) {\n    return ivec3(floor(fractionalIndexOf(pos, min, cellSize)));\n}\n\nvec3 positionOf(ivec3 idx, vec3 min, float cellSize) {\n    return vec3(idx)*cellSize + min;\n}\n\n// Scatter and gather must clamp to the same staggered face lattice.\nvec3 faceIndex(vec3 pos, vec3 min, vec3 offset, ivec3 count, float cellSize) {\n    vec3 fIdx = fractionalIndexOf(pos, min, cellSize) + offset;\n    return clamp(fIdx, vec3(0.0), vec3(count - 1) - ceil(abs(offset)));\n}\n\nvec4 gridInterpolate(sampler2D grid, vec3 pos, vec3 min, vec3 offset, ivec3 count, int texLength, float cellSize) {\n    \n    vec3 fIdx = faceIndex(pos, min, offset, count, cellSize);\n    vec3 l = floor(fIdx);\n    vec3 U = ceil(fIdx);\n\n    vec4 lll = gridAt(grid, ivec3(l.x, l.y, l.z), count, texLength);\n    vec4 llU = gridAt(grid, ivec3(l.x, l.y, U.z), count, texLength);\n    vec4 lUl = gridAt(grid, ivec3(l.x, U.y, l.z), count, texLength);\n    vec4 lUU = gridAt(grid, ivec3(l.x, U.y, U.z), count, texLength);\n    vec4 Ull = gridAt(grid, ivec3(U.x, l.y, l.z), count, texLength);\n    vec4 UlU = gridAt(grid, ivec3(U.x, l.y, U.z), count, texLength);\n    vec4 UUl = gridAt(grid, ivec3(U.x, U.y, l.z), count, texLength);\n    vec4 UUU = gridAt(grid, ivec3(U.x, U.y, U.z), count, texLength);\n\n    vec4 k1 = l.z == U.z ? lll : (U.z - fIdx.z) * lll + (fIdx.z - l.z) * llU;\n    vec4 k2 = l.z == U.z ? lUl : (U.z - fIdx.z) * lUl + (fIdx.z - l.z) * lUU;\n    vec4 k3 = l.z == U.z ? Ull : (U.z - fIdx.z) * Ull + (fIdx.z - l.z) * UlU;\n    vec4 k4 = l.z == U.z ? UUl : (U.z - fIdx.z) * UUl + (fIdx.z - l.z) * UUU;\n\n    vec4 j1 = l.y == U.y ? k1 : (U.y - fIdx.y) * k1 + (fIdx.y - l.y) * k2;\n    vec4 j2 = l.y == U.y ? k3 : (U.y - fIdx.y) * k3 + (fIdx.y - l.y) * k4;\n\n    return l.x == U.x ? j1 : (U.x - fIdx.x) * j1 + (fIdx.x - l.x) * j2;\n}\n\nfloat gridComponentInterpolate(sampler2D grid, vec3 pos, vec3 min, vec3 offset, ivec3 count, int texLength, float cellSize, int c) {\n    \n    vec3 fIdx = faceIndex(pos, min, offset, count, cellSize);\n    vec3 l = floor(fIdx);\n    vec3 U = ceil(fIdx);\n\n    float lll = gridComponentAt(grid, ivec3(l.x, l.y, l.z), count, texLength, c);\n    float llU = gridComponentAt(grid, ivec3(l.x, l.y, U.z), count, texLength, c);\n    float lUl = gridComponentAt(grid, ivec3(l.x, U.y, l.z), count, texLength, c);\n    float lUU = gridComponentAt(grid, ivec3(l.x, U.y, U.z), count, texLength, c);\n    float Ull = gridComponentAt(grid, ivec3(U.x, l.y, l.z), count, texLength, c);\n    float UlU = gridComponentAt(grid, ivec3(U.x, l.y, U.z), count, texLength, c);\n    float UUl = gridComponentAt(grid, ivec3(U.x, U.y, l.z), count, texLength, c);\n    float UUU = gridComponentAt(grid, ivec3(U.x, U.y, U.z), count, texLength, c);\n\n    float k1 = l.z == U.z ? lll : (U.z - fIdx.z) * lll + (fIdx.z - l.z) * llU;\n    float k2 = l.z == U.z ? lUl : (U.z - fIdx.z) * lUl + (fIdx.z - l.z) * lUU;\n    float k3 = l.z == U.z ? Ull : (U.z - fIdx.z) * Ull + (fIdx.z - l.z) * UlU;\n    float k4 = l.z == U.z ? UUl : (U.z - fIdx.z) * UUl + (fIdx.z - l.z) * UUU;\n\n    float j1 = l.y == U.y ? k1 : (U.y - fIdx.y) * k1 + (fIdx.y - l.y) * k2;\n    float j2 = l.y == U.y ? k3 : (U.y - fIdx.y) * k3 + (fIdx.y - l.y) * k4;\n\n    return l.x == U.x ? j1 : (U.x - fIdx.x) * j1 + (fIdx.x - l.x) * j2;\n}\n\nvoid main() {\n    int pixel = 2 * int(v_id);\n    int row = pixel / u_particleTexLength;\n    vec2 uv = (vec2(pixel - row * u_particleTexLength, row) + 0.5) / float(u_particleTexLength);\n    vec3 pos = texture2D(u_particles, uv).rgb;\n    ivec3 idx = clampIdx(indexOf(pos, u_min, u_cellSize), ivec3(0), u_count - 2);\n\n    type = 1.0;\n    gl_PointSize = 1.0;\n    gl_Position = vec4(XYZtoUV(idx, u_texLength, u_count) * 2.0 - 1.0, 0.0, 1.0);\n}\n"
 
-/***/ },
-/* 36 */
-/***/ function(module, exports) {
+/***/ }),
+/* 26 */
+/***/ (function(module, exports) {
 
 	module.exports = "\nprecision highp float;\n\nvarying float type;\n\nvoid main() {\n    gl_FragColor = vec4(type, type, type, type);\n}"
 
-/***/ },
-/* 37 */
-/***/ function(module, exports) {
+/***/ }),
+/* 27 */
+/***/ (function(module, exports) {
 
-	module.exports = "\nprecision highp float;\n\nuniform sampler2D u_grid;\nuniform int u_texLength;\nuniform ivec3 u_count;\nuniform float u_cellSize;\n\nvarying vec2 f_uv;\n\nivec3 toXYZ(int idx, ivec3 count) {\n    int z = idx / (count.x * count.y);\n    int y = (idx - z * (count.x * count.y)) / count.x;\n    int x = idx - y * count.x - z * (count.x * count.y);\n\n    return ivec3(x,y,z);\n}\n\nint toFlat(ivec3 idx, ivec3 count) {\n    return idx.x + idx.y * count.x + idx.z * count.x * count.y;\n}\n\nivec3 UVtoXYZ(vec2 uv, int texLength, ivec3 count) {\n    ivec2 pIdx = ivec2(floor(float(texLength) * uv));\n    int idx = pIdx.x + pIdx.y * texLength;\n    return toXYZ(idx, count);\n}\n\nvec2 XYZtoUV(ivec3 idx, int texLength, ivec3 count) {\n    int i = toFlat(idx, count);\n    int v = i / texLength;\n    int u = i - v * texLength;\n    return (vec2(u, v) + 0.01) / float(texLength);\n}\n\nvec4 gridAt(sampler2D grid, ivec3 idx, ivec3 count, int texLength) {\n    vec2 uv = XYZtoUV(idx, texLength, count);\n    \n    return texture2D(grid, uv);\n}\n\nfloat gridComponentAt(sampler2D grid, ivec3 idx, ivec3 count, int texLength, int c) {\n    vec2 uv = XYZtoUV(idx, texLength, count);\n    \n    if (c == 0) return texture2D(grid, uv)[0];\n    if (c == 1) return texture2D(grid, uv)[1];\n    if (c == 2) return texture2D(grid, uv)[2];\n    if (c == 3) return texture2D(grid, uv)[3];\n    return 0.0;\n}\n\nbool checkIdx(ivec3 idx, ivec3 count) {\n    return all(greaterThanEqual(idx, ivec3(0,0,0))) && all(lessThan(idx, count));\n}\n\nivec3 clampIdx(ivec3 idx, ivec3 low, ivec3 high) {\n    return ivec3(clamp(vec3(idx), vec3(low), vec3(high)));\n}\n\nvec3 fractionalIndexOf(vec3 pos, vec3 min, float cellSize) {\n    return (pos - min) / cellSize;\n}\n\nivec3 indexOf(vec3 pos, vec3 min, float cellSize) {\n    return ivec3(floor(fractionalIndexOf(pos, min, cellSize)));\n}\n\nvec3 positionOf(ivec3 idx, vec3 min, float cellSize) {\n    return vec3(idx)*cellSize + min;\n}\n\nvec4 gridInterpolate(sampler2D grid, vec3 pos, vec3 min, vec3 offset, ivec3 count, int texLength, float cellSize) {\n    \n    vec3 fIdx = fractionalIndexOf(pos, min, cellSize) + offset;\n    fIdx = clamp(fIdx, vec3(0,0,0), fIdx);\n    vec3 l = clamp(floor(fIdx), vec3(0,0,0), vec3(count - 1));\n    vec3 U = clamp(ceil(fIdx), vec3(0,0,0), vec3(count - 1));\n\n    vec4 lll = gridAt(grid, ivec3(l.x, l.y, l.z), count, texLength);\n    vec4 llU = gridAt(grid, ivec3(l.x, l.y, U.z), count, texLength);\n    vec4 lUl = gridAt(grid, ivec3(l.x, U.y, l.z), count, texLength);\n    vec4 lUU = gridAt(grid, ivec3(l.x, U.y, U.z), count, texLength);\n    vec4 Ull = gridAt(grid, ivec3(U.x, l.y, l.z), count, texLength);\n    vec4 UlU = gridAt(grid, ivec3(U.x, l.y, U.z), count, texLength);\n    vec4 UUl = gridAt(grid, ivec3(U.x, U.y, l.z), count, texLength);\n    vec4 UUU = gridAt(grid, ivec3(U.x, U.y, U.z), count, texLength);\n\n    vec4 k1 = l.z == U.z ? lll : (U.z - fIdx.z) * lll + (fIdx.z - l.z) * llU;\n    vec4 k2 = l.z == U.z ? lUl : (U.z - fIdx.z) * lUl + (fIdx.z - l.z) * lUU;\n    vec4 k3 = l.z == U.z ? Ull : (U.z - fIdx.z) * Ull + (fIdx.z - l.z) * UlU;\n    vec4 k4 = l.z == U.z ? UUl : (U.z - fIdx.z) * UUl + (fIdx.z - l.z) * UUU;\n\n    vec4 j1 = l.y == U.y ? k1 : (U.y - fIdx.y) * k1 + (fIdx.y - l.y) * k2;\n    vec4 j2 = l.y == U.y ? k3 : (U.y - fIdx.y) * k3 + (fIdx.y - l.y) * k4;\n\n    return l.x == U.x ? j1 : (U.x - fIdx.x) * j1 + (fIdx.x - l.x) * j2;\n}\n\nfloat gridComponentInterpolate(sampler2D grid, vec3 pos, vec3 min, vec3 offset, ivec3 count, int texLength, float cellSize, int c) {\n    \n    vec3 fIdx = fractionalIndexOf(pos, min, cellSize) + offset;\n    fIdx = clamp(fIdx, vec3(0,0,0), fIdx);\n    vec3 l = clamp(floor(fIdx), vec3(0,0,0), vec3(count - 1));\n    vec3 U = clamp(ceil(fIdx), vec3(0,0,0), vec3(count - 1));\n\n    float lll = gridComponentAt(grid, ivec3(l.x, l.y, l.z), count, texLength, c);\n    float llU = gridComponentAt(grid, ivec3(l.x, l.y, U.z), count, texLength, c);\n    float lUl = gridComponentAt(grid, ivec3(l.x, U.y, l.z), count, texLength, c);\n    float lUU = gridComponentAt(grid, ivec3(l.x, U.y, U.z), count, texLength, c);\n    float Ull = gridComponentAt(grid, ivec3(U.x, l.y, l.z), count, texLength, c);\n    float UlU = gridComponentAt(grid, ivec3(U.x, l.y, U.z), count, texLength, c);\n    float UUl = gridComponentAt(grid, ivec3(U.x, U.y, l.z), count, texLength, c);\n    float UUU = gridComponentAt(grid, ivec3(U.x, U.y, U.z), count, texLength, c);\n\n    float k1 = l.z == U.z ? lll : (U.z - fIdx.z) * lll + (fIdx.z - l.z) * llU;\n    float k2 = l.z == U.z ? lUl : (U.z - fIdx.z) * lUl + (fIdx.z - l.z) * lUU;\n    float k3 = l.z == U.z ? Ull : (U.z - fIdx.z) * Ull + (fIdx.z - l.z) * UlU;\n    float k4 = l.z == U.z ? UUl : (U.z - fIdx.z) * UUl + (fIdx.z - l.z) * UUU;\n\n    float j1 = l.y == U.y ? k1 : (U.y - fIdx.y) * k1 + (fIdx.y - l.y) * k2;\n    float j2 = l.y == U.y ? k3 : (U.y - fIdx.y) * k3 + (fIdx.y - l.y) * k4;\n\n    return l.x == U.x ? j1 : (U.x - fIdx.x) * j1 + (fIdx.x - l.x) * j2;\n}\n\nvoid main() {\n    ivec3 idx = UVtoXYZ(f_uv, u_texLength, u_count);\n\n    if (any(equal(idx, ivec3(0,0,0))) || any(equal(idx, u_count - 2))) {\n      gl_FragColor = vec4(2.0, 2.0, 2.0, 2.0);\n      discard;\n    } else {\n      discard;\n    }\n}"
+	module.exports = "precision highp float;\n\nuniform sampler2D u_grid;\nuniform sampler2D u_types;\nuniform int u_texLength;\nuniform ivec3 u_count;\nvarying vec2 f_uv;\n\nivec3 toXYZ(int idx, ivec3 count) {\n    int z = idx / (count.x * count.y);\n    int y = (idx - z * (count.x * count.y)) / count.x;\n    int x = idx - y * count.x - z * (count.x * count.y);\n\n    return ivec3(x,y,z);\n}\n\nint toFlat(ivec3 idx, ivec3 count) {\n    return idx.x + idx.y * count.x + idx.z * count.x * count.y;\n}\n\nivec3 UVtoXYZ(vec2 uv, int texLength, ivec3 count) {\n    ivec2 pIdx = ivec2(floor(float(texLength) * uv));\n    int idx = pIdx.x + pIdx.y * texLength;\n    return toXYZ(idx, count);\n}\n\nvec2 XYZtoUV(ivec3 idx, int texLength, ivec3 count) {\n    int i = toFlat(idx, count);\n    int v = i / texLength;\n    int u = i - v * texLength;\n    return (vec2(u, v) + 0.5) / float(texLength);\n}\n\nvec4 gridAt(sampler2D grid, ivec3 idx, ivec3 count, int texLength) {\n    vec2 uv = XYZtoUV(idx, texLength, count);\n    \n    return texture2D(grid, uv);\n}\n\nfloat gridComponentAt(sampler2D grid, ivec3 idx, ivec3 count, int texLength, int c) {\n    vec2 uv = XYZtoUV(idx, texLength, count);\n    \n    if (c == 0) return texture2D(grid, uv)[0];\n    if (c == 1) return texture2D(grid, uv)[1];\n    if (c == 2) return texture2D(grid, uv)[2];\n    if (c == 3) return texture2D(grid, uv)[3];\n    return 0.0;\n}\n\nbool checkIdx(ivec3 idx, ivec3 count) {\n    return all(greaterThanEqual(idx, ivec3(0,0,0))) && all(lessThan(idx, count));\n}\n\nivec3 clampIdx(ivec3 idx, ivec3 low, ivec3 high) {\n    return ivec3(clamp(vec3(idx), vec3(low), vec3(high)));\n}\n\nvec3 fractionalIndexOf(vec3 pos, vec3 min, float cellSize) {\n    return (pos - min) / cellSize;\n}\n\nivec3 indexOf(vec3 pos, vec3 min, float cellSize) {\n    return ivec3(floor(fractionalIndexOf(pos, min, cellSize)));\n}\n\nvec3 positionOf(ivec3 idx, vec3 min, float cellSize) {\n    return vec3(idx)*cellSize + min;\n}\n\n// Scatter and gather must clamp to the same staggered face lattice.\nvec3 faceIndex(vec3 pos, vec3 min, vec3 offset, ivec3 count, float cellSize) {\n    vec3 fIdx = fractionalIndexOf(pos, min, cellSize) + offset;\n    return clamp(fIdx, vec3(0.0), vec3(count - 1) - ceil(abs(offset)));\n}\n\nvec4 gridInterpolate(sampler2D grid, vec3 pos, vec3 min, vec3 offset, ivec3 count, int texLength, float cellSize) {\n    \n    vec3 fIdx = faceIndex(pos, min, offset, count, cellSize);\n    vec3 l = floor(fIdx);\n    vec3 U = ceil(fIdx);\n\n    vec4 lll = gridAt(grid, ivec3(l.x, l.y, l.z), count, texLength);\n    vec4 llU = gridAt(grid, ivec3(l.x, l.y, U.z), count, texLength);\n    vec4 lUl = gridAt(grid, ivec3(l.x, U.y, l.z), count, texLength);\n    vec4 lUU = gridAt(grid, ivec3(l.x, U.y, U.z), count, texLength);\n    vec4 Ull = gridAt(grid, ivec3(U.x, l.y, l.z), count, texLength);\n    vec4 UlU = gridAt(grid, ivec3(U.x, l.y, U.z), count, texLength);\n    vec4 UUl = gridAt(grid, ivec3(U.x, U.y, l.z), count, texLength);\n    vec4 UUU = gridAt(grid, ivec3(U.x, U.y, U.z), count, texLength);\n\n    vec4 k1 = l.z == U.z ? lll : (U.z - fIdx.z) * lll + (fIdx.z - l.z) * llU;\n    vec4 k2 = l.z == U.z ? lUl : (U.z - fIdx.z) * lUl + (fIdx.z - l.z) * lUU;\n    vec4 k3 = l.z == U.z ? Ull : (U.z - fIdx.z) * Ull + (fIdx.z - l.z) * UlU;\n    vec4 k4 = l.z == U.z ? UUl : (U.z - fIdx.z) * UUl + (fIdx.z - l.z) * UUU;\n\n    vec4 j1 = l.y == U.y ? k1 : (U.y - fIdx.y) * k1 + (fIdx.y - l.y) * k2;\n    vec4 j2 = l.y == U.y ? k3 : (U.y - fIdx.y) * k3 + (fIdx.y - l.y) * k4;\n\n    return l.x == U.x ? j1 : (U.x - fIdx.x) * j1 + (fIdx.x - l.x) * j2;\n}\n\nfloat gridComponentInterpolate(sampler2D grid, vec3 pos, vec3 min, vec3 offset, ivec3 count, int texLength, float cellSize, int c) {\n    \n    vec3 fIdx = faceIndex(pos, min, offset, count, cellSize);\n    vec3 l = floor(fIdx);\n    vec3 U = ceil(fIdx);\n\n    float lll = gridComponentAt(grid, ivec3(l.x, l.y, l.z), count, texLength, c);\n    float llU = gridComponentAt(grid, ivec3(l.x, l.y, U.z), count, texLength, c);\n    float lUl = gridComponentAt(grid, ivec3(l.x, U.y, l.z), count, texLength, c);\n    float lUU = gridComponentAt(grid, ivec3(l.x, U.y, U.z), count, texLength, c);\n    float Ull = gridComponentAt(grid, ivec3(U.x, l.y, l.z), count, texLength, c);\n    float UlU = gridComponentAt(grid, ivec3(U.x, l.y, U.z), count, texLength, c);\n    float UUl = gridComponentAt(grid, ivec3(U.x, U.y, l.z), count, texLength, c);\n    float UUU = gridComponentAt(grid, ivec3(U.x, U.y, U.z), count, texLength, c);\n\n    float k1 = l.z == U.z ? lll : (U.z - fIdx.z) * lll + (fIdx.z - l.z) * llU;\n    float k2 = l.z == U.z ? lUl : (U.z - fIdx.z) * lUl + (fIdx.z - l.z) * lUU;\n    float k3 = l.z == U.z ? Ull : (U.z - fIdx.z) * Ull + (fIdx.z - l.z) * UlU;\n    float k4 = l.z == U.z ? UUl : (U.z - fIdx.z) * UUl + (fIdx.z - l.z) * UUU;\n\n    float j1 = l.y == U.y ? k1 : (U.y - fIdx.y) * k1 + (fIdx.y - l.y) * k2;\n    float j2 = l.y == U.y ? k3 : (U.y - fIdx.y) * k3 + (fIdx.y - l.y) * k4;\n\n    return l.x == U.x ? j1 : (U.x - fIdx.x) * j1 + (fIdx.x - l.x) * j2;\n}\n\nbool blocked(ivec3 cell) {\n    return !checkIdx(cell, u_count - 1) || gridAt(u_types, cell, u_count, u_texLength).r == 2.0;\n}\n\nvoid main() {\n    ivec3 idx = UVtoXYZ(f_uv, u_texLength, u_count);\n    vec4 velocity = texture2D(u_grid, f_uv);\n    // Either side of a stationary wall fixes the normal velocity to zero.\n    if (blocked(idx)) {\n        velocity.xyz = vec3(0.0);\n    } else {\n        if (blocked(idx - ivec3(1,0,0))) velocity.x = 0.0;\n        if (blocked(idx - ivec3(0,1,0))) velocity.y = 0.0;\n        if (blocked(idx - ivec3(0,0,1))) velocity.z = 0.0;\n    }\n    gl_FragColor = velocity;\n}\n"
 
-/***/ },
-/* 38 */
-/***/ function(module, exports) {
+/***/ }),
+/* 28 */
+/***/ (function(module, exports) {
 
-	module.exports = "\nprecision highp float;\n\nuniform sampler2D u_grid;\nuniform sampler2D u_types;\nuniform int u_texLength;\nuniform vec3 u_min;\nuniform vec3 u_max;\nuniform float u_cellSize;\nuniform ivec3 u_count;\n\nvarying vec2 f_uv;\n\nivec3 toXYZ(int idx, ivec3 count) {\n    int z = idx / (count.x * count.y);\n    int y = (idx - z * (count.x * count.y)) / count.x;\n    int x = idx - y * count.x - z * (count.x * count.y);\n\n    return ivec3(x,y,z);\n}\n\nint toFlat(ivec3 idx, ivec3 count) {\n    return idx.x + idx.y * count.x + idx.z * count.x * count.y;\n}\n\nivec3 UVtoXYZ(vec2 uv, int texLength, ivec3 count) {\n    ivec2 pIdx = ivec2(floor(float(texLength) * uv));\n    int idx = pIdx.x + pIdx.y * texLength;\n    return toXYZ(idx, count);\n}\n\nvec2 XYZtoUV(ivec3 idx, int texLength, ivec3 count) {\n    int i = toFlat(idx, count);\n    int v = i / texLength;\n    int u = i - v * texLength;\n    return (vec2(u, v) + 0.01) / float(texLength);\n}\n\nvec4 gridAt(sampler2D grid, ivec3 idx, ivec3 count, int texLength) {\n    vec2 uv = XYZtoUV(idx, texLength, count);\n    \n    return texture2D(grid, uv);\n}\n\nfloat gridComponentAt(sampler2D grid, ivec3 idx, ivec3 count, int texLength, int c) {\n    vec2 uv = XYZtoUV(idx, texLength, count);\n    \n    if (c == 0) return texture2D(grid, uv)[0];\n    if (c == 1) return texture2D(grid, uv)[1];\n    if (c == 2) return texture2D(grid, uv)[2];\n    if (c == 3) return texture2D(grid, uv)[3];\n    return 0.0;\n}\n\nbool checkIdx(ivec3 idx, ivec3 count) {\n    return all(greaterThanEqual(idx, ivec3(0,0,0))) && all(lessThan(idx, count));\n}\n\nivec3 clampIdx(ivec3 idx, ivec3 low, ivec3 high) {\n    return ivec3(clamp(vec3(idx), vec3(low), vec3(high)));\n}\n\nvec3 fractionalIndexOf(vec3 pos, vec3 min, float cellSize) {\n    return (pos - min) / cellSize;\n}\n\nivec3 indexOf(vec3 pos, vec3 min, float cellSize) {\n    return ivec3(floor(fractionalIndexOf(pos, min, cellSize)));\n}\n\nvec3 positionOf(ivec3 idx, vec3 min, float cellSize) {\n    return vec3(idx)*cellSize + min;\n}\n\nvec4 gridInterpolate(sampler2D grid, vec3 pos, vec3 min, vec3 offset, ivec3 count, int texLength, float cellSize) {\n    \n    vec3 fIdx = fractionalIndexOf(pos, min, cellSize) + offset;\n    fIdx = clamp(fIdx, vec3(0,0,0), fIdx);\n    vec3 l = clamp(floor(fIdx), vec3(0,0,0), vec3(count - 1));\n    vec3 U = clamp(ceil(fIdx), vec3(0,0,0), vec3(count - 1));\n\n    vec4 lll = gridAt(grid, ivec3(l.x, l.y, l.z), count, texLength);\n    vec4 llU = gridAt(grid, ivec3(l.x, l.y, U.z), count, texLength);\n    vec4 lUl = gridAt(grid, ivec3(l.x, U.y, l.z), count, texLength);\n    vec4 lUU = gridAt(grid, ivec3(l.x, U.y, U.z), count, texLength);\n    vec4 Ull = gridAt(grid, ivec3(U.x, l.y, l.z), count, texLength);\n    vec4 UlU = gridAt(grid, ivec3(U.x, l.y, U.z), count, texLength);\n    vec4 UUl = gridAt(grid, ivec3(U.x, U.y, l.z), count, texLength);\n    vec4 UUU = gridAt(grid, ivec3(U.x, U.y, U.z), count, texLength);\n\n    vec4 k1 = l.z == U.z ? lll : (U.z - fIdx.z) * lll + (fIdx.z - l.z) * llU;\n    vec4 k2 = l.z == U.z ? lUl : (U.z - fIdx.z) * lUl + (fIdx.z - l.z) * lUU;\n    vec4 k3 = l.z == U.z ? Ull : (U.z - fIdx.z) * Ull + (fIdx.z - l.z) * UlU;\n    vec4 k4 = l.z == U.z ? UUl : (U.z - fIdx.z) * UUl + (fIdx.z - l.z) * UUU;\n\n    vec4 j1 = l.y == U.y ? k1 : (U.y - fIdx.y) * k1 + (fIdx.y - l.y) * k2;\n    vec4 j2 = l.y == U.y ? k3 : (U.y - fIdx.y) * k3 + (fIdx.y - l.y) * k4;\n\n    return l.x == U.x ? j1 : (U.x - fIdx.x) * j1 + (fIdx.x - l.x) * j2;\n}\n\nfloat gridComponentInterpolate(sampler2D grid, vec3 pos, vec3 min, vec3 offset, ivec3 count, int texLength, float cellSize, int c) {\n    \n    vec3 fIdx = fractionalIndexOf(pos, min, cellSize) + offset;\n    fIdx = clamp(fIdx, vec3(0,0,0), fIdx);\n    vec3 l = clamp(floor(fIdx), vec3(0,0,0), vec3(count - 1));\n    vec3 U = clamp(ceil(fIdx), vec3(0,0,0), vec3(count - 1));\n\n    float lll = gridComponentAt(grid, ivec3(l.x, l.y, l.z), count, texLength, c);\n    float llU = gridComponentAt(grid, ivec3(l.x, l.y, U.z), count, texLength, c);\n    float lUl = gridComponentAt(grid, ivec3(l.x, U.y, l.z), count, texLength, c);\n    float lUU = gridComponentAt(grid, ivec3(l.x, U.y, U.z), count, texLength, c);\n    float Ull = gridComponentAt(grid, ivec3(U.x, l.y, l.z), count, texLength, c);\n    float UlU = gridComponentAt(grid, ivec3(U.x, l.y, U.z), count, texLength, c);\n    float UUl = gridComponentAt(grid, ivec3(U.x, U.y, l.z), count, texLength, c);\n    float UUU = gridComponentAt(grid, ivec3(U.x, U.y, U.z), count, texLength, c);\n\n    float k1 = l.z == U.z ? lll : (U.z - fIdx.z) * lll + (fIdx.z - l.z) * llU;\n    float k2 = l.z == U.z ? lUl : (U.z - fIdx.z) * lUl + (fIdx.z - l.z) * lUU;\n    float k3 = l.z == U.z ? Ull : (U.z - fIdx.z) * Ull + (fIdx.z - l.z) * UlU;\n    float k4 = l.z == U.z ? UUl : (U.z - fIdx.z) * UUl + (fIdx.z - l.z) * UUU;\n\n    float j1 = l.y == U.y ? k1 : (U.y - fIdx.y) * k1 + (fIdx.y - l.y) * k2;\n    float j2 = l.y == U.y ? k3 : (U.y - fIdx.y) * k3 + (fIdx.y - l.y) * k4;\n\n    return l.x == U.x ? j1 : (U.x - fIdx.x) * j1 + (fIdx.x - l.x) * j2;\n}\n\n#define CELL_TYPE(offset) (checkIdx(idx + offset, u_count - 1) ? int(texture2D(u_types, XYZtoUV(idx + offset, u_texLength, u_count))[0]) : -1)\n\nvoid main() {\n    // ivec3 count = gridCount(vec3(0.5, 0.5, 0.5) * u_cellSize, u_max, u_min, u_cellSize);\n    // ivec3 idx = UVtoXYZ(f_uv, u_texLength, count);\n\n    vec4 current = texture2D(u_grid, f_uv);\n    \n    ivec3 idx = UVtoXYZ(f_uv, u_texLength, u_count);\n\n    // if (!checkIdx(idx, u_count - 1)) {\n    //     discard;\n    // }\n\n    ivec3 left = idx - ivec3(1,0,0);\n    ivec3 right = idx + ivec3(0,0,0);\n    ivec3 down = idx - ivec3(0,1,0);\n    ivec3 up = idx + ivec3(0,0,0);\n    ivec3 back = idx - ivec3(0,0,1);\n    ivec3 front = idx + ivec3(0,0,0);\n\n    int leftType = CELL_TYPE(ivec3(-1,0,0));\n    int rightType = CELL_TYPE(ivec3(0,0,0));\n    int downType = CELL_TYPE(ivec3(0,-1,0));\n    int upType = CELL_TYPE(ivec3(0,0,0));\n    int backType = CELL_TYPE(ivec3(0,0,-1));\n    int frontType = CELL_TYPE(ivec3(0,0,0));\n\n    // set adjacent to solid to 0\n    if (leftType == 2 || leftType == -1) {\n      current[0] = max(current[0], 0.0);\n    }\n    if (rightType == 2 || rightType == -1) {\n      current[0] = min(current[0], 0.0);\n    }\n    if (downType == 2 || downType == -1) {\n      current[1] = max(current[1], 0.0);\n    }\n    if (upType == 2 || upType == -1) {\n      current[1] = min(current[1], 0.0);\n    }\n    if (backType == 2 || backType == -1) {\n      current[2] = max(current[2], 0.0);\n    }\n    if (frontType == 2 || frontType == -1) {\n      current[2] = min(current[2], 0.0);\n    }\n\n    // clamp to bounds\n    // current.xyz = mix(current.xyz, clamp(current.xyz, current.xyz, vec3(0,0,0)), vec3(equal(idx, count)));\n    // current.xyz = mix(current.xyz, clamp(current.xyz, vec3(0,0,0), current.xyz), vec3(equal(idx, ivec3(0,0,0))));\n    // current.xyz = mix(current.xyz, clamp(current.xyz, current.xyz, vec3(0,0,0)), vec3(equal(idx, u_count - 1)));\n\n    if (idx.x == 0) current.x = max(0.0, current.x);\n    if (idx.y == 0) current.y = max(0.0, current.y);\n    if (idx.z == 0) current.z = max(0.0, current.z);\n\n    if (idx.x == u_count.x - 1) current.x = min(0.0, current.x);\n    if (idx.y == u_count.y - 1) current.y = min(0.0, current.y);\n    if (idx.z == u_count.z - 1) current.z = min(0.0, current.z);\n\n    // if (leftType == 2 || rightType == 2) {\n    //   current[0] = 0.0;\n    // }\n\n    // if (downType == 2 || upType == 2) {\n    //   current[1] = 0.0;\n    // }\n\n    // if (backType == 2 || frontType == 2) {\n    //   current[2] = 0.0;\n    // }\n\n    gl_FragColor = current;\n}"
+	module.exports = "\nprecision highp float;\n\nuniform ivec3 u_count;\nuniform sampler2D u_types;\nuniform int u_texLength;\n\nvarying vec2 f_uv;\n\nivec3 toXYZ(int idx, ivec3 count) {\n    int z = idx / (count.x * count.y);\n    int y = (idx - z * (count.x * count.y)) / count.x;\n    int x = idx - y * count.x - z * (count.x * count.y);\n\n    return ivec3(x,y,z);\n}\n\nint toFlat(ivec3 idx, ivec3 count) {\n    return idx.x + idx.y * count.x + idx.z * count.x * count.y;\n}\n\nivec3 UVtoXYZ(vec2 uv, int texLength, ivec3 count) {\n    ivec2 pIdx = ivec2(floor(float(texLength) * uv));\n    int idx = pIdx.x + pIdx.y * texLength;\n    return toXYZ(idx, count);\n}\n\nvec2 XYZtoUV(ivec3 idx, int texLength, ivec3 count) {\n    int i = toFlat(idx, count);\n    int v = i / texLength;\n    int u = i - v * texLength;\n    return (vec2(u, v) + 0.5) / float(texLength);\n}\n\nvec4 gridAt(sampler2D grid, ivec3 idx, ivec3 count, int texLength) {\n    vec2 uv = XYZtoUV(idx, texLength, count);\n    \n    return texture2D(grid, uv);\n}\n\nfloat gridComponentAt(sampler2D grid, ivec3 idx, ivec3 count, int texLength, int c) {\n    vec2 uv = XYZtoUV(idx, texLength, count);\n    \n    if (c == 0) return texture2D(grid, uv)[0];\n    if (c == 1) return texture2D(grid, uv)[1];\n    if (c == 2) return texture2D(grid, uv)[2];\n    if (c == 3) return texture2D(grid, uv)[3];\n    return 0.0;\n}\n\nbool checkIdx(ivec3 idx, ivec3 count) {\n    return all(greaterThanEqual(idx, ivec3(0,0,0))) && all(lessThan(idx, count));\n}\n\nivec3 clampIdx(ivec3 idx, ivec3 low, ivec3 high) {\n    return ivec3(clamp(vec3(idx), vec3(low), vec3(high)));\n}\n\nvec3 fractionalIndexOf(vec3 pos, vec3 min, float cellSize) {\n    return (pos - min) / cellSize;\n}\n\nivec3 indexOf(vec3 pos, vec3 min, float cellSize) {\n    return ivec3(floor(fractionalIndexOf(pos, min, cellSize)));\n}\n\nvec3 positionOf(ivec3 idx, vec3 min, float cellSize) {\n    return vec3(idx)*cellSize + min;\n}\n\n// Scatter and gather must clamp to the same staggered face lattice.\nvec3 faceIndex(vec3 pos, vec3 min, vec3 offset, ivec3 count, float cellSize) {\n    vec3 fIdx = fractionalIndexOf(pos, min, cellSize) + offset;\n    return clamp(fIdx, vec3(0.0), vec3(count - 1) - ceil(abs(offset)));\n}\n\nvec4 gridInterpolate(sampler2D grid, vec3 pos, vec3 min, vec3 offset, ivec3 count, int texLength, float cellSize) {\n    \n    vec3 fIdx = faceIndex(pos, min, offset, count, cellSize);\n    vec3 l = floor(fIdx);\n    vec3 U = ceil(fIdx);\n\n    vec4 lll = gridAt(grid, ivec3(l.x, l.y, l.z), count, texLength);\n    vec4 llU = gridAt(grid, ivec3(l.x, l.y, U.z), count, texLength);\n    vec4 lUl = gridAt(grid, ivec3(l.x, U.y, l.z), count, texLength);\n    vec4 lUU = gridAt(grid, ivec3(l.x, U.y, U.z), count, texLength);\n    vec4 Ull = gridAt(grid, ivec3(U.x, l.y, l.z), count, texLength);\n    vec4 UlU = gridAt(grid, ivec3(U.x, l.y, U.z), count, texLength);\n    vec4 UUl = gridAt(grid, ivec3(U.x, U.y, l.z), count, texLength);\n    vec4 UUU = gridAt(grid, ivec3(U.x, U.y, U.z), count, texLength);\n\n    vec4 k1 = l.z == U.z ? lll : (U.z - fIdx.z) * lll + (fIdx.z - l.z) * llU;\n    vec4 k2 = l.z == U.z ? lUl : (U.z - fIdx.z) * lUl + (fIdx.z - l.z) * lUU;\n    vec4 k3 = l.z == U.z ? Ull : (U.z - fIdx.z) * Ull + (fIdx.z - l.z) * UlU;\n    vec4 k4 = l.z == U.z ? UUl : (U.z - fIdx.z) * UUl + (fIdx.z - l.z) * UUU;\n\n    vec4 j1 = l.y == U.y ? k1 : (U.y - fIdx.y) * k1 + (fIdx.y - l.y) * k2;\n    vec4 j2 = l.y == U.y ? k3 : (U.y - fIdx.y) * k3 + (fIdx.y - l.y) * k4;\n\n    return l.x == U.x ? j1 : (U.x - fIdx.x) * j1 + (fIdx.x - l.x) * j2;\n}\n\nfloat gridComponentInterpolate(sampler2D grid, vec3 pos, vec3 min, vec3 offset, ivec3 count, int texLength, float cellSize, int c) {\n    \n    vec3 fIdx = faceIndex(pos, min, offset, count, cellSize);\n    vec3 l = floor(fIdx);\n    vec3 U = ceil(fIdx);\n\n    float lll = gridComponentAt(grid, ivec3(l.x, l.y, l.z), count, texLength, c);\n    float llU = gridComponentAt(grid, ivec3(l.x, l.y, U.z), count, texLength, c);\n    float lUl = gridComponentAt(grid, ivec3(l.x, U.y, l.z), count, texLength, c);\n    float lUU = gridComponentAt(grid, ivec3(l.x, U.y, U.z), count, texLength, c);\n    float Ull = gridComponentAt(grid, ivec3(U.x, l.y, l.z), count, texLength, c);\n    float UlU = gridComponentAt(grid, ivec3(U.x, l.y, U.z), count, texLength, c);\n    float UUl = gridComponentAt(grid, ivec3(U.x, U.y, l.z), count, texLength, c);\n    float UUU = gridComponentAt(grid, ivec3(U.x, U.y, U.z), count, texLength, c);\n\n    float k1 = l.z == U.z ? lll : (U.z - fIdx.z) * lll + (fIdx.z - l.z) * llU;\n    float k2 = l.z == U.z ? lUl : (U.z - fIdx.z) * lUl + (fIdx.z - l.z) * lUU;\n    float k3 = l.z == U.z ? Ull : (U.z - fIdx.z) * Ull + (fIdx.z - l.z) * UlU;\n    float k4 = l.z == U.z ? UUl : (U.z - fIdx.z) * UUl + (fIdx.z - l.z) * UUU;\n\n    float j1 = l.y == U.y ? k1 : (U.y - fIdx.y) * k1 + (fIdx.y - l.y) * k2;\n    float j2 = l.y == U.y ? k3 : (U.y - fIdx.y) * k3 + (fIdx.y - l.y) * k4;\n\n    return l.x == U.x ? j1 : (U.x - fIdx.x) * j1 + (fIdx.x - l.x) * j2;\n}\n\nfloat ADIAG(ivec3 idx, ivec3 count, int texLength, sampler2D types) {\n  if (!checkIdx(idx, count - 1)) return 0.0;\n  vec2 uv = XYZtoUV(idx, texLength, count);\n\n  ivec3 mIi = idx - ivec3(1,0,0);\n  ivec3 mJi = idx - ivec3(0,1,0);\n  ivec3 mKi = idx - ivec3(0,0,1);\n  ivec3 pIi = idx + ivec3(1,0,0);\n  ivec3 pJi = idx + ivec3(0,1,0);\n  ivec3 pKi = idx + ivec3(0,0,1);\n\n  vec2 mI = XYZtoUV(mIi, texLength, count);\n  vec2 mJ = XYZtoUV(mJi, texLength, count);\n  vec2 mK = XYZtoUV(mKi, texLength, count);\n  vec2 pI = XYZtoUV(pIi, texLength, count);\n  vec2 pJ = XYZtoUV(pJi, texLength, count);\n  vec2 pK = XYZtoUV(pKi, texLength, count);\n\n\n  float diag = 6.0;\n\n  if (texture2D(types, uv)[0] != 1.0) {\n    return 0.0;\n  }\n\n  if (!checkIdx(mIi, count - 1) || texture2D(types, mI)[0] == 2.0) diag--;\n  if (!checkIdx(mJi, count - 1) || texture2D(types, mJ)[0] == 2.0) diag--;\n  if (!checkIdx(mKi, count - 1) || texture2D(types, mK)[0] == 2.0) diag--;\n  if (!checkIdx(pIi, count - 1) || texture2D(types, pI)[0] == 2.0) diag--;\n  if (!checkIdx(pJi, count - 1) || texture2D(types, pJ)[0] == 2.0) diag--;\n  if (!checkIdx(pKi, count - 1) || texture2D(types, pK)[0] == 2.0) diag--;\n\n  return diag;\n}\n\nfloat AMAT(ivec3 idx1, ivec3 idx2, ivec3 count, int texLength, sampler2D types) {\n  vec2 uv1 = XYZtoUV(idx1, texLength, count);\n  vec2 uv2 = XYZtoUV(idx2, texLength, count);\n\n  if (!checkIdx(idx1, count - 1) || texture2D(types, uv1)[0] != 1.0) return 0.0;\n  if (!checkIdx(idx2, count - 1) || texture2D(types, uv2)[0] != 1.0) return 0.0;\n\n  return -1.0;\n}\n\nvoid main() {\n  ivec3 idx = UVtoXYZ(f_uv, u_texLength, u_count);\n\n  gl_FragColor = vec4(\n    AMAT(idx, idx + ivec3(1,0,0), u_count, u_texLength, u_types),\n    AMAT(idx, idx + ivec3(0,1,0), u_count, u_texLength, u_types),\n    AMAT(idx, idx + ivec3(0,0,1), u_count, u_texLength, u_types),\n    ADIAG(idx, u_count, u_texLength, u_types)\n  );\n}\n"
 
-/***/ },
-/* 39 */
-/***/ function(module, exports) {
+/***/ }),
+/* 29 */
+/***/ (function(module, exports) {
 
-	module.exports = "\nprecision highp float;\n\nuniform ivec3 u_count;\nuniform sampler2D u_types;\nuniform int u_texLength;\n\nvarying vec2 f_uv;\n\nivec3 toXYZ(int idx, ivec3 count) {\n    int z = idx / (count.x * count.y);\n    int y = (idx - z * (count.x * count.y)) / count.x;\n    int x = idx - y * count.x - z * (count.x * count.y);\n\n    return ivec3(x,y,z);\n}\n\nint toFlat(ivec3 idx, ivec3 count) {\n    return idx.x + idx.y * count.x + idx.z * count.x * count.y;\n}\n\nivec3 UVtoXYZ(vec2 uv, int texLength, ivec3 count) {\n    ivec2 pIdx = ivec2(floor(float(texLength) * uv));\n    int idx = pIdx.x + pIdx.y * texLength;\n    return toXYZ(idx, count);\n}\n\nvec2 XYZtoUV(ivec3 idx, int texLength, ivec3 count) {\n    int i = toFlat(idx, count);\n    int v = i / texLength;\n    int u = i - v * texLength;\n    return (vec2(u, v) + 0.01) / float(texLength);\n}\n\nvec4 gridAt(sampler2D grid, ivec3 idx, ivec3 count, int texLength) {\n    vec2 uv = XYZtoUV(idx, texLength, count);\n    \n    return texture2D(grid, uv);\n}\n\nfloat gridComponentAt(sampler2D grid, ivec3 idx, ivec3 count, int texLength, int c) {\n    vec2 uv = XYZtoUV(idx, texLength, count);\n    \n    if (c == 0) return texture2D(grid, uv)[0];\n    if (c == 1) return texture2D(grid, uv)[1];\n    if (c == 2) return texture2D(grid, uv)[2];\n    if (c == 3) return texture2D(grid, uv)[3];\n    return 0.0;\n}\n\nbool checkIdx(ivec3 idx, ivec3 count) {\n    return all(greaterThanEqual(idx, ivec3(0,0,0))) && all(lessThan(idx, count));\n}\n\nivec3 clampIdx(ivec3 idx, ivec3 low, ivec3 high) {\n    return ivec3(clamp(vec3(idx), vec3(low), vec3(high)));\n}\n\nvec3 fractionalIndexOf(vec3 pos, vec3 min, float cellSize) {\n    return (pos - min) / cellSize;\n}\n\nivec3 indexOf(vec3 pos, vec3 min, float cellSize) {\n    return ivec3(floor(fractionalIndexOf(pos, min, cellSize)));\n}\n\nvec3 positionOf(ivec3 idx, vec3 min, float cellSize) {\n    return vec3(idx)*cellSize + min;\n}\n\nvec4 gridInterpolate(sampler2D grid, vec3 pos, vec3 min, vec3 offset, ivec3 count, int texLength, float cellSize) {\n    \n    vec3 fIdx = fractionalIndexOf(pos, min, cellSize) + offset;\n    fIdx = clamp(fIdx, vec3(0,0,0), fIdx);\n    vec3 l = clamp(floor(fIdx), vec3(0,0,0), vec3(count - 1));\n    vec3 U = clamp(ceil(fIdx), vec3(0,0,0), vec3(count - 1));\n\n    vec4 lll = gridAt(grid, ivec3(l.x, l.y, l.z), count, texLength);\n    vec4 llU = gridAt(grid, ivec3(l.x, l.y, U.z), count, texLength);\n    vec4 lUl = gridAt(grid, ivec3(l.x, U.y, l.z), count, texLength);\n    vec4 lUU = gridAt(grid, ivec3(l.x, U.y, U.z), count, texLength);\n    vec4 Ull = gridAt(grid, ivec3(U.x, l.y, l.z), count, texLength);\n    vec4 UlU = gridAt(grid, ivec3(U.x, l.y, U.z), count, texLength);\n    vec4 UUl = gridAt(grid, ivec3(U.x, U.y, l.z), count, texLength);\n    vec4 UUU = gridAt(grid, ivec3(U.x, U.y, U.z), count, texLength);\n\n    vec4 k1 = l.z == U.z ? lll : (U.z - fIdx.z) * lll + (fIdx.z - l.z) * llU;\n    vec4 k2 = l.z == U.z ? lUl : (U.z - fIdx.z) * lUl + (fIdx.z - l.z) * lUU;\n    vec4 k3 = l.z == U.z ? Ull : (U.z - fIdx.z) * Ull + (fIdx.z - l.z) * UlU;\n    vec4 k4 = l.z == U.z ? UUl : (U.z - fIdx.z) * UUl + (fIdx.z - l.z) * UUU;\n\n    vec4 j1 = l.y == U.y ? k1 : (U.y - fIdx.y) * k1 + (fIdx.y - l.y) * k2;\n    vec4 j2 = l.y == U.y ? k3 : (U.y - fIdx.y) * k3 + (fIdx.y - l.y) * k4;\n\n    return l.x == U.x ? j1 : (U.x - fIdx.x) * j1 + (fIdx.x - l.x) * j2;\n}\n\nfloat gridComponentInterpolate(sampler2D grid, vec3 pos, vec3 min, vec3 offset, ivec3 count, int texLength, float cellSize, int c) {\n    \n    vec3 fIdx = fractionalIndexOf(pos, min, cellSize) + offset;\n    fIdx = clamp(fIdx, vec3(0,0,0), fIdx);\n    vec3 l = clamp(floor(fIdx), vec3(0,0,0), vec3(count - 1));\n    vec3 U = clamp(ceil(fIdx), vec3(0,0,0), vec3(count - 1));\n\n    float lll = gridComponentAt(grid, ivec3(l.x, l.y, l.z), count, texLength, c);\n    float llU = gridComponentAt(grid, ivec3(l.x, l.y, U.z), count, texLength, c);\n    float lUl = gridComponentAt(grid, ivec3(l.x, U.y, l.z), count, texLength, c);\n    float lUU = gridComponentAt(grid, ivec3(l.x, U.y, U.z), count, texLength, c);\n    float Ull = gridComponentAt(grid, ivec3(U.x, l.y, l.z), count, texLength, c);\n    float UlU = gridComponentAt(grid, ivec3(U.x, l.y, U.z), count, texLength, c);\n    float UUl = gridComponentAt(grid, ivec3(U.x, U.y, l.z), count, texLength, c);\n    float UUU = gridComponentAt(grid, ivec3(U.x, U.y, U.z), count, texLength, c);\n\n    float k1 = l.z == U.z ? lll : (U.z - fIdx.z) * lll + (fIdx.z - l.z) * llU;\n    float k2 = l.z == U.z ? lUl : (U.z - fIdx.z) * lUl + (fIdx.z - l.z) * lUU;\n    float k3 = l.z == U.z ? Ull : (U.z - fIdx.z) * Ull + (fIdx.z - l.z) * UlU;\n    float k4 = l.z == U.z ? UUl : (U.z - fIdx.z) * UUl + (fIdx.z - l.z) * UUU;\n\n    float j1 = l.y == U.y ? k1 : (U.y - fIdx.y) * k1 + (fIdx.y - l.y) * k2;\n    float j2 = l.y == U.y ? k3 : (U.y - fIdx.y) * k3 + (fIdx.y - l.y) * k4;\n\n    return l.x == U.x ? j1 : (U.x - fIdx.x) * j1 + (fIdx.x - l.x) * j2;\n}\n\nfloat ADIAG(ivec3 idx, ivec3 count, int texLength, sampler2D types) {\n  if (!checkIdx(idx, count - 1)) return 0.0;\n  vec2 uv = XYZtoUV(idx, texLength, count);\n\n  ivec3 mIi = idx - ivec3(1,0,0);\n  ivec3 mJi = idx - ivec3(0,1,0);\n  ivec3 mKi = idx - ivec3(0,0,1);\n  ivec3 pIi = idx + ivec3(1,0,0);\n  ivec3 pJi = idx + ivec3(0,1,0);\n  ivec3 pKi = idx + ivec3(0,0,1);\n\n  vec2 mI = XYZtoUV(mIi, texLength, count);\n  vec2 mJ = XYZtoUV(mJi, texLength, count);\n  vec2 mK = XYZtoUV(mKi, texLength, count);\n  vec2 pI = XYZtoUV(pIi, texLength, count);\n  vec2 pJ = XYZtoUV(pJi, texLength, count);\n  vec2 pK = XYZtoUV(pKi, texLength, count);\n\n\n  float diag = 6.0;\n\n  if (texture2D(types, uv)[0] != 1.0) {\n    return diag;\n    // return 0.0;\n  }\n\n  if (!checkIdx(mIi, count - 1) || texture2D(types, mI)[0] == 2.0) diag--;\n  if (!checkIdx(mJi, count - 1) || texture2D(types, mJ)[0] == 2.0) diag--;\n  if (!checkIdx(mKi, count - 1) || texture2D(types, mK)[0] == 2.0) diag--;\n  if (!checkIdx(pIi, count - 1) || texture2D(types, pI)[0] == 2.0) diag--;\n  if (!checkIdx(pJi, count - 1) || texture2D(types, pJ)[0] == 2.0) diag--;\n  if (!checkIdx(pKi, count - 1) || texture2D(types, pK)[0] == 2.0) diag--;\n\n  return diag;\n}\n\nfloat AMAT(ivec3 idx1, ivec3 idx2, ivec3 count, int texLength, sampler2D types) {\n  vec2 uv1 = XYZtoUV(idx1, texLength, count);\n  vec2 uv2 = XYZtoUV(idx2, texLength, count);\n\n  if (!checkIdx(idx1, count - 1) || texture2D(types, uv1)[0] != 1.0) return 0.0;\n  if (!checkIdx(idx2, count - 1) || texture2D(types, uv2)[0] != 1.0) return 0.0;\n\n  return -1.0;\n}\n\nvoid main() {\n  ivec3 idx = UVtoXYZ(f_uv, u_texLength, u_count);\n\n  // float diag = 6.0;\n\n  // ivec3 mIi = idx - ivec3(1,0,0);\n  // ivec3 mJi = idx - ivec3(0,1,0);\n  // ivec3 mKi = idx - ivec3(0,0,1);\n  // ivec3 pIi = idx + ivec3(1,0,0);\n  // ivec3 pJi = idx + ivec3(0,1,0);\n  // ivec3 pKi = idx + ivec3(0,0,1);\n\n  // vec2 mI = XYZtoUV(mIi, u_texLength, u_count);\n  // vec2 mJ = XYZtoUV(mJi, u_texLength, u_count);\n  // vec2 mK = XYZtoUV(mKi, u_texLength, u_count);\n  // vec2 pI = XYZtoUV(pIi, u_texLength, u_count);\n  // vec2 pJ = XYZtoUV(pJi, u_texLength, u_count);\n  // vec2 pK = XYZtoUV(pKi, u_texLength, u_count);\n\n  // float mIt = texture2D(u_types, mI)[0];\n  // float mJt = texture2D(u_types, mJ)[0];\n  // float mKt = texture2D(u_types, mK)[0];\n  // float pIt = texture2D(u_types, pI)[0];\n  // float pJt = texture2D(u_types, pJ)[0];\n  // float pKt = texture2D(u_types, pK)[0];\n  gl_FragColor = vec4(\n    AMAT(idx, idx + ivec3(1,0,0), u_count, u_texLength, u_types),\n    AMAT(idx, idx + ivec3(0,1,0), u_count, u_texLength, u_types),\n    AMAT(idx, idx + ivec3(0,0,1), u_count, u_texLength, u_types),\n    ADIAG(idx, u_count, u_texLength, u_types)\n  );\n\n  \n\n}"
+	module.exports = "precision highp float;\n\nuniform ivec3 u_count;\nuniform sampler2D u_types;\nuniform sampler2D u_A;\nuniform int u_texLength;\nuniform float u_scale;\nvarying vec2 f_uv;\n\nivec3 toXYZ(int idx, ivec3 count) {\n    int z = idx / (count.x * count.y);\n    int y = (idx - z * (count.x * count.y)) / count.x;\n    int x = idx - y * count.x - z * (count.x * count.y);\n\n    return ivec3(x,y,z);\n}\n\nint toFlat(ivec3 idx, ivec3 count) {\n    return idx.x + idx.y * count.x + idx.z * count.x * count.y;\n}\n\nivec3 UVtoXYZ(vec2 uv, int texLength, ivec3 count) {\n    ivec2 pIdx = ivec2(floor(float(texLength) * uv));\n    int idx = pIdx.x + pIdx.y * texLength;\n    return toXYZ(idx, count);\n}\n\nvec2 XYZtoUV(ivec3 idx, int texLength, ivec3 count) {\n    int i = toFlat(idx, count);\n    int v = i / texLength;\n    int u = i - v * texLength;\n    return (vec2(u, v) + 0.5) / float(texLength);\n}\n\nvec4 gridAt(sampler2D grid, ivec3 idx, ivec3 count, int texLength) {\n    vec2 uv = XYZtoUV(idx, texLength, count);\n    \n    return texture2D(grid, uv);\n}\n\nfloat gridComponentAt(sampler2D grid, ivec3 idx, ivec3 count, int texLength, int c) {\n    vec2 uv = XYZtoUV(idx, texLength, count);\n    \n    if (c == 0) return texture2D(grid, uv)[0];\n    if (c == 1) return texture2D(grid, uv)[1];\n    if (c == 2) return texture2D(grid, uv)[2];\n    if (c == 3) return texture2D(grid, uv)[3];\n    return 0.0;\n}\n\nbool checkIdx(ivec3 idx, ivec3 count) {\n    return all(greaterThanEqual(idx, ivec3(0,0,0))) && all(lessThan(idx, count));\n}\n\nivec3 clampIdx(ivec3 idx, ivec3 low, ivec3 high) {\n    return ivec3(clamp(vec3(idx), vec3(low), vec3(high)));\n}\n\nvec3 fractionalIndexOf(vec3 pos, vec3 min, float cellSize) {\n    return (pos - min) / cellSize;\n}\n\nivec3 indexOf(vec3 pos, vec3 min, float cellSize) {\n    return ivec3(floor(fractionalIndexOf(pos, min, cellSize)));\n}\n\nvec3 positionOf(ivec3 idx, vec3 min, float cellSize) {\n    return vec3(idx)*cellSize + min;\n}\n\n// Scatter and gather must clamp to the same staggered face lattice.\nvec3 faceIndex(vec3 pos, vec3 min, vec3 offset, ivec3 count, float cellSize) {\n    vec3 fIdx = fractionalIndexOf(pos, min, cellSize) + offset;\n    return clamp(fIdx, vec3(0.0), vec3(count - 1) - ceil(abs(offset)));\n}\n\nvec4 gridInterpolate(sampler2D grid, vec3 pos, vec3 min, vec3 offset, ivec3 count, int texLength, float cellSize) {\n    \n    vec3 fIdx = faceIndex(pos, min, offset, count, cellSize);\n    vec3 l = floor(fIdx);\n    vec3 U = ceil(fIdx);\n\n    vec4 lll = gridAt(grid, ivec3(l.x, l.y, l.z), count, texLength);\n    vec4 llU = gridAt(grid, ivec3(l.x, l.y, U.z), count, texLength);\n    vec4 lUl = gridAt(grid, ivec3(l.x, U.y, l.z), count, texLength);\n    vec4 lUU = gridAt(grid, ivec3(l.x, U.y, U.z), count, texLength);\n    vec4 Ull = gridAt(grid, ivec3(U.x, l.y, l.z), count, texLength);\n    vec4 UlU = gridAt(grid, ivec3(U.x, l.y, U.z), count, texLength);\n    vec4 UUl = gridAt(grid, ivec3(U.x, U.y, l.z), count, texLength);\n    vec4 UUU = gridAt(grid, ivec3(U.x, U.y, U.z), count, texLength);\n\n    vec4 k1 = l.z == U.z ? lll : (U.z - fIdx.z) * lll + (fIdx.z - l.z) * llU;\n    vec4 k2 = l.z == U.z ? lUl : (U.z - fIdx.z) * lUl + (fIdx.z - l.z) * lUU;\n    vec4 k3 = l.z == U.z ? Ull : (U.z - fIdx.z) * Ull + (fIdx.z - l.z) * UlU;\n    vec4 k4 = l.z == U.z ? UUl : (U.z - fIdx.z) * UUl + (fIdx.z - l.z) * UUU;\n\n    vec4 j1 = l.y == U.y ? k1 : (U.y - fIdx.y) * k1 + (fIdx.y - l.y) * k2;\n    vec4 j2 = l.y == U.y ? k3 : (U.y - fIdx.y) * k3 + (fIdx.y - l.y) * k4;\n\n    return l.x == U.x ? j1 : (U.x - fIdx.x) * j1 + (fIdx.x - l.x) * j2;\n}\n\nfloat gridComponentInterpolate(sampler2D grid, vec3 pos, vec3 min, vec3 offset, ivec3 count, int texLength, float cellSize, int c) {\n    \n    vec3 fIdx = faceIndex(pos, min, offset, count, cellSize);\n    vec3 l = floor(fIdx);\n    vec3 U = ceil(fIdx);\n\n    float lll = gridComponentAt(grid, ivec3(l.x, l.y, l.z), count, texLength, c);\n    float llU = gridComponentAt(grid, ivec3(l.x, l.y, U.z), count, texLength, c);\n    float lUl = gridComponentAt(grid, ivec3(l.x, U.y, l.z), count, texLength, c);\n    float lUU = gridComponentAt(grid, ivec3(l.x, U.y, U.z), count, texLength, c);\n    float Ull = gridComponentAt(grid, ivec3(U.x, l.y, l.z), count, texLength, c);\n    float UlU = gridComponentAt(grid, ivec3(U.x, l.y, U.z), count, texLength, c);\n    float UUl = gridComponentAt(grid, ivec3(U.x, U.y, l.z), count, texLength, c);\n    float UUU = gridComponentAt(grid, ivec3(U.x, U.y, U.z), count, texLength, c);\n\n    float k1 = l.z == U.z ? lll : (U.z - fIdx.z) * lll + (fIdx.z - l.z) * llU;\n    float k2 = l.z == U.z ? lUl : (U.z - fIdx.z) * lUl + (fIdx.z - l.z) * lUU;\n    float k3 = l.z == U.z ? Ull : (U.z - fIdx.z) * Ull + (fIdx.z - l.z) * UlU;\n    float k4 = l.z == U.z ? UUl : (U.z - fIdx.z) * UUl + (fIdx.z - l.z) * UUU;\n\n    float j1 = l.y == U.y ? k1 : (U.y - fIdx.y) * k1 + (fIdx.y - l.y) * k2;\n    float j2 = l.y == U.y ? k3 : (U.y - fIdx.y) * k3 + (fIdx.y - l.y) * k4;\n\n    return l.x == U.x ? j1 : (U.x - fIdx.x) * j1 + (fIdx.x - l.x) * j2;\n}\n\nvoid main() {\n    ivec3 idx = UVtoXYZ(f_uv, u_texLength, u_count);\n    if (!checkIdx(idx, u_count - 1) || texture2D(u_types, f_uv).r != 1.0) {\n        gl_FragColor = vec4(0.0);\n        return;\n    }\n\n    // enforceBoundary has already substituted the stationary wall velocities.\n    vec3 lo = texture2D(u_A, f_uv).xyz;\n    vec3 hi = vec3(gridAt(u_A, idx + ivec3(1,0,0), u_count, u_texLength).x,\n                   gridAt(u_A, idx + ivec3(0,1,0), u_count, u_texLength).y,\n                   gridAt(u_A, idx + ivec3(0,0,1), u_count, u_texLength).z);\n    float b = -u_scale * dot(hi - lo, vec3(1.0));\n    // Channels are pressure, residual, temporary vector, search direction.\n    gl_FragColor = vec4(0.0, b, 0.0, b);\n}\n"
 
-/***/ },
-/* 40 */
-/***/ function(module, exports) {
+/***/ }),
+/* 30 */
+/***/ (function(module, exports) {
 
-	module.exports = "\nattribute float v_id;\nuniform ivec3 u_count;\nuniform sampler2D u_types;\nuniform int u_texLength;\nuniform float u_scale;\nvarying vec4 val;\nvarying float keep;\n\nivec3 toXYZ(int idx, ivec3 count) {\n    int z = idx / (count.x * count.y);\n    int y = (idx - z * (count.x * count.y)) / count.x;\n    int x = idx - y * count.x - z * (count.x * count.y);\n\n    return ivec3(x,y,z);\n}\n\nint toFlat(ivec3 idx, ivec3 count) {\n    return idx.x + idx.y * count.x + idx.z * count.x * count.y;\n}\n\nivec3 UVtoXYZ(vec2 uv, int texLength, ivec3 count) {\n    ivec2 pIdx = ivec2(floor(float(texLength) * uv));\n    int idx = pIdx.x + pIdx.y * texLength;\n    return toXYZ(idx, count);\n}\n\nvec2 XYZtoUV(ivec3 idx, int texLength, ivec3 count) {\n    int i = toFlat(idx, count);\n    int v = i / texLength;\n    int u = i - v * texLength;\n    return (vec2(u, v) + 0.01) / float(texLength);\n}\n\nvec4 gridAt(sampler2D grid, ivec3 idx, ivec3 count, int texLength) {\n    vec2 uv = XYZtoUV(idx, texLength, count);\n    \n    return texture2D(grid, uv);\n}\n\nfloat gridComponentAt(sampler2D grid, ivec3 idx, ivec3 count, int texLength, int c) {\n    vec2 uv = XYZtoUV(idx, texLength, count);\n    \n    if (c == 0) return texture2D(grid, uv)[0];\n    if (c == 1) return texture2D(grid, uv)[1];\n    if (c == 2) return texture2D(grid, uv)[2];\n    if (c == 3) return texture2D(grid, uv)[3];\n    return 0.0;\n}\n\nbool checkIdx(ivec3 idx, ivec3 count) {\n    return all(greaterThanEqual(idx, ivec3(0,0,0))) && all(lessThan(idx, count));\n}\n\nivec3 clampIdx(ivec3 idx, ivec3 low, ivec3 high) {\n    return ivec3(clamp(vec3(idx), vec3(low), vec3(high)));\n}\n\nvec3 fractionalIndexOf(vec3 pos, vec3 min, float cellSize) {\n    return (pos - min) / cellSize;\n}\n\nivec3 indexOf(vec3 pos, vec3 min, float cellSize) {\n    return ivec3(floor(fractionalIndexOf(pos, min, cellSize)));\n}\n\nvec3 positionOf(ivec3 idx, vec3 min, float cellSize) {\n    return vec3(idx)*cellSize + min;\n}\n\nvec4 gridInterpolate(sampler2D grid, vec3 pos, vec3 min, vec3 offset, ivec3 count, int texLength, float cellSize) {\n    \n    vec3 fIdx = fractionalIndexOf(pos, min, cellSize) + offset;\n    fIdx = clamp(fIdx, vec3(0,0,0), fIdx);\n    vec3 l = clamp(floor(fIdx), vec3(0,0,0), vec3(count - 1));\n    vec3 U = clamp(ceil(fIdx), vec3(0,0,0), vec3(count - 1));\n\n    vec4 lll = gridAt(grid, ivec3(l.x, l.y, l.z), count, texLength);\n    vec4 llU = gridAt(grid, ivec3(l.x, l.y, U.z), count, texLength);\n    vec4 lUl = gridAt(grid, ivec3(l.x, U.y, l.z), count, texLength);\n    vec4 lUU = gridAt(grid, ivec3(l.x, U.y, U.z), count, texLength);\n    vec4 Ull = gridAt(grid, ivec3(U.x, l.y, l.z), count, texLength);\n    vec4 UlU = gridAt(grid, ivec3(U.x, l.y, U.z), count, texLength);\n    vec4 UUl = gridAt(grid, ivec3(U.x, U.y, l.z), count, texLength);\n    vec4 UUU = gridAt(grid, ivec3(U.x, U.y, U.z), count, texLength);\n\n    vec4 k1 = l.z == U.z ? lll : (U.z - fIdx.z) * lll + (fIdx.z - l.z) * llU;\n    vec4 k2 = l.z == U.z ? lUl : (U.z - fIdx.z) * lUl + (fIdx.z - l.z) * lUU;\n    vec4 k3 = l.z == U.z ? Ull : (U.z - fIdx.z) * Ull + (fIdx.z - l.z) * UlU;\n    vec4 k4 = l.z == U.z ? UUl : (U.z - fIdx.z) * UUl + (fIdx.z - l.z) * UUU;\n\n    vec4 j1 = l.y == U.y ? k1 : (U.y - fIdx.y) * k1 + (fIdx.y - l.y) * k2;\n    vec4 j2 = l.y == U.y ? k3 : (U.y - fIdx.y) * k3 + (fIdx.y - l.y) * k4;\n\n    return l.x == U.x ? j1 : (U.x - fIdx.x) * j1 + (fIdx.x - l.x) * j2;\n}\n\nfloat gridComponentInterpolate(sampler2D grid, vec3 pos, vec3 min, vec3 offset, ivec3 count, int texLength, float cellSize, int c) {\n    \n    vec3 fIdx = fractionalIndexOf(pos, min, cellSize) + offset;\n    fIdx = clamp(fIdx, vec3(0,0,0), fIdx);\n    vec3 l = clamp(floor(fIdx), vec3(0,0,0), vec3(count - 1));\n    vec3 U = clamp(ceil(fIdx), vec3(0,0,0), vec3(count - 1));\n\n    float lll = gridComponentAt(grid, ivec3(l.x, l.y, l.z), count, texLength, c);\n    float llU = gridComponentAt(grid, ivec3(l.x, l.y, U.z), count, texLength, c);\n    float lUl = gridComponentAt(grid, ivec3(l.x, U.y, l.z), count, texLength, c);\n    float lUU = gridComponentAt(grid, ivec3(l.x, U.y, U.z), count, texLength, c);\n    float Ull = gridComponentAt(grid, ivec3(U.x, l.y, l.z), count, texLength, c);\n    float UlU = gridComponentAt(grid, ivec3(U.x, l.y, U.z), count, texLength, c);\n    float UUl = gridComponentAt(grid, ivec3(U.x, U.y, l.z), count, texLength, c);\n    float UUU = gridComponentAt(grid, ivec3(U.x, U.y, U.z), count, texLength, c);\n\n    float k1 = l.z == U.z ? lll : (U.z - fIdx.z) * lll + (fIdx.z - l.z) * llU;\n    float k2 = l.z == U.z ? lUl : (U.z - fIdx.z) * lUl + (fIdx.z - l.z) * lUU;\n    float k3 = l.z == U.z ? Ull : (U.z - fIdx.z) * Ull + (fIdx.z - l.z) * UlU;\n    float k4 = l.z == U.z ? UUl : (U.z - fIdx.z) * UUl + (fIdx.z - l.z) * UUU;\n\n    float j1 = l.y == U.y ? k1 : (U.y - fIdx.y) * k1 + (fIdx.y - l.y) * k2;\n    float j2 = l.y == U.y ? k3 : (U.y - fIdx.y) * k3 + (fIdx.y - l.y) * k4;\n\n    return l.x == U.x ? j1 : (U.x - fIdx.x) * j1 + (fIdx.x - l.x) * j2;\n}\n\nvoid main() {\n  keep = 1.0;\n  gl_PointSize = 1.0;\n\n  int id = int(v_id);\n\n  ivec3 idx = toXYZ(id / 6, u_count);\n\n  // if (idx.x >= u_count.x - 1 || \n  //     idx.y >= u_count.y - 1 || \n  //     idx.z >= u_count.z - 1) {\n  //       keep = 0.0;\n  //       return;\n  //     }\n\n  int offsetID = id - (id / 6) * 6;\n  bool isPlusGrid = false;\n  int gridDir = 0;\n  ivec3 offset;\n  if (offsetID == 0) {\n    offset = ivec3(1,0,0);\n    gridDir = 0;\n  } else if (offsetID == 1) {\n    offset = ivec3(1,0,0);\n    gridDir = 0;\n    isPlusGrid = true;\n  } else if (offsetID == 2) {\n    offset = ivec3(0,1,0);\n    gridDir = 1;\n  } else if (offsetID == 3) {\n    offset = ivec3(0,1,0);\n    gridDir = 1;\n    isPlusGrid = true;\n  } else if (offsetID == 4) {\n    offset = ivec3(0,0,1);\n    gridDir = 2;\n  } else if (offsetID == 5) {\n    offset = ivec3(0,0,1);\n    gridDir = 2;\n    isPlusGrid = true;\n  }\n\n  float typeA = gridAt(u_types, idx, u_count, u_texLength)[0];\n  float typeB = gridAt(u_types, idx + offset, u_count, u_texLength)[0];\n  if (!checkIdx(idx + offset, u_count)) {\n    typeB = -1.0;\n    if (isPlusGrid) {\n      keep = 0.0;\n    }\n  }\n\n  if (isPlusGrid) {\n    gl_Position = vec4(XYZtoUV(idx + offset, u_texLength, u_count) * 2.0 - 1.0, 0.0, 1.0);\n  } else {\n    gl_Position = vec4(XYZtoUV(idx, u_texLength, u_count) * 2.0 - 1.0, 0.0, 1.0);\n  }\n\n  if ((typeA == 1.0 || typeA == 3.0) && (typeB == 1.0 || typeB == 3.0)) {\n    if (isPlusGrid) {\n      val = vec4(0,0,0,u_scale);\n    } else {\n      val = vec4(0,0,0,u_scale);\n      if (gridDir == 0) {\n        val[0] = -u_scale;\n      } else if (gridDir == 1) {\n        val[1] = -u_scale;\n      } else if (gridDir == 2) {\n        val[2] = -u_scale;\n      }\n    }\n  } else if ((typeA == 1.0 || typeA == 3.0) && typeB == 0.0) {\n    if (isPlusGrid) {\n      keep = 0.0;\n      val = vec4(0,0,0,u_scale);\n    } else {\n      val = vec4(0,0,0,u_scale);\n    }\n  }\n  // else if (typeB == 1.0 && typeA == 0.0) {\n  //   if (isPlusGrid) {\n  //     val = vec4(0,0,0,u_scale);\n  //   } else {\n  //     keep = 0.0;\n  //     val = vec4(0,0,0,u_scale);\n  //   }\n  // }\n}"
+	module.exports = "precision highp float;\n\nuniform sampler2D u_A;\nuniform int u_texLength;\nuniform ivec3 u_count;\nvarying vec2 f_uv;\n\nivec3 toXYZ(int idx, ivec3 count) {\n    int z = idx / (count.x * count.y);\n    int y = (idx - z * (count.x * count.y)) / count.x;\n    int x = idx - y * count.x - z * (count.x * count.y);\n\n    return ivec3(x,y,z);\n}\n\nint toFlat(ivec3 idx, ivec3 count) {\n    return idx.x + idx.y * count.x + idx.z * count.x * count.y;\n}\n\nivec3 UVtoXYZ(vec2 uv, int texLength, ivec3 count) {\n    ivec2 pIdx = ivec2(floor(float(texLength) * uv));\n    int idx = pIdx.x + pIdx.y * texLength;\n    return toXYZ(idx, count);\n}\n\nvec2 XYZtoUV(ivec3 idx, int texLength, ivec3 count) {\n    int i = toFlat(idx, count);\n    int v = i / texLength;\n    int u = i - v * texLength;\n    return (vec2(u, v) + 0.5) / float(texLength);\n}\n\nvec4 gridAt(sampler2D grid, ivec3 idx, ivec3 count, int texLength) {\n    vec2 uv = XYZtoUV(idx, texLength, count);\n    \n    return texture2D(grid, uv);\n}\n\nfloat gridComponentAt(sampler2D grid, ivec3 idx, ivec3 count, int texLength, int c) {\n    vec2 uv = XYZtoUV(idx, texLength, count);\n    \n    if (c == 0) return texture2D(grid, uv)[0];\n    if (c == 1) return texture2D(grid, uv)[1];\n    if (c == 2) return texture2D(grid, uv)[2];\n    if (c == 3) return texture2D(grid, uv)[3];\n    return 0.0;\n}\n\nbool checkIdx(ivec3 idx, ivec3 count) {\n    return all(greaterThanEqual(idx, ivec3(0,0,0))) && all(lessThan(idx, count));\n}\n\nivec3 clampIdx(ivec3 idx, ivec3 low, ivec3 high) {\n    return ivec3(clamp(vec3(idx), vec3(low), vec3(high)));\n}\n\nvec3 fractionalIndexOf(vec3 pos, vec3 min, float cellSize) {\n    return (pos - min) / cellSize;\n}\n\nivec3 indexOf(vec3 pos, vec3 min, float cellSize) {\n    return ivec3(floor(fractionalIndexOf(pos, min, cellSize)));\n}\n\nvec3 positionOf(ivec3 idx, vec3 min, float cellSize) {\n    return vec3(idx)*cellSize + min;\n}\n\n// Scatter and gather must clamp to the same staggered face lattice.\nvec3 faceIndex(vec3 pos, vec3 min, vec3 offset, ivec3 count, float cellSize) {\n    vec3 fIdx = fractionalIndexOf(pos, min, cellSize) + offset;\n    return clamp(fIdx, vec3(0.0), vec3(count - 1) - ceil(abs(offset)));\n}\n\nvec4 gridInterpolate(sampler2D grid, vec3 pos, vec3 min, vec3 offset, ivec3 count, int texLength, float cellSize) {\n    \n    vec3 fIdx = faceIndex(pos, min, offset, count, cellSize);\n    vec3 l = floor(fIdx);\n    vec3 U = ceil(fIdx);\n\n    vec4 lll = gridAt(grid, ivec3(l.x, l.y, l.z), count, texLength);\n    vec4 llU = gridAt(grid, ivec3(l.x, l.y, U.z), count, texLength);\n    vec4 lUl = gridAt(grid, ivec3(l.x, U.y, l.z), count, texLength);\n    vec4 lUU = gridAt(grid, ivec3(l.x, U.y, U.z), count, texLength);\n    vec4 Ull = gridAt(grid, ivec3(U.x, l.y, l.z), count, texLength);\n    vec4 UlU = gridAt(grid, ivec3(U.x, l.y, U.z), count, texLength);\n    vec4 UUl = gridAt(grid, ivec3(U.x, U.y, l.z), count, texLength);\n    vec4 UUU = gridAt(grid, ivec3(U.x, U.y, U.z), count, texLength);\n\n    vec4 k1 = l.z == U.z ? lll : (U.z - fIdx.z) * lll + (fIdx.z - l.z) * llU;\n    vec4 k2 = l.z == U.z ? lUl : (U.z - fIdx.z) * lUl + (fIdx.z - l.z) * lUU;\n    vec4 k3 = l.z == U.z ? Ull : (U.z - fIdx.z) * Ull + (fIdx.z - l.z) * UlU;\n    vec4 k4 = l.z == U.z ? UUl : (U.z - fIdx.z) * UUl + (fIdx.z - l.z) * UUU;\n\n    vec4 j1 = l.y == U.y ? k1 : (U.y - fIdx.y) * k1 + (fIdx.y - l.y) * k2;\n    vec4 j2 = l.y == U.y ? k3 : (U.y - fIdx.y) * k3 + (fIdx.y - l.y) * k4;\n\n    return l.x == U.x ? j1 : (U.x - fIdx.x) * j1 + (fIdx.x - l.x) * j2;\n}\n\nfloat gridComponentInterpolate(sampler2D grid, vec3 pos, vec3 min, vec3 offset, ivec3 count, int texLength, float cellSize, int c) {\n    \n    vec3 fIdx = faceIndex(pos, min, offset, count, cellSize);\n    vec3 l = floor(fIdx);\n    vec3 U = ceil(fIdx);\n\n    float lll = gridComponentAt(grid, ivec3(l.x, l.y, l.z), count, texLength, c);\n    float llU = gridComponentAt(grid, ivec3(l.x, l.y, U.z), count, texLength, c);\n    float lUl = gridComponentAt(grid, ivec3(l.x, U.y, l.z), count, texLength, c);\n    float lUU = gridComponentAt(grid, ivec3(l.x, U.y, U.z), count, texLength, c);\n    float Ull = gridComponentAt(grid, ivec3(U.x, l.y, l.z), count, texLength, c);\n    float UlU = gridComponentAt(grid, ivec3(U.x, l.y, U.z), count, texLength, c);\n    float UUl = gridComponentAt(grid, ivec3(U.x, U.y, l.z), count, texLength, c);\n    float UUU = gridComponentAt(grid, ivec3(U.x, U.y, U.z), count, texLength, c);\n\n    float k1 = l.z == U.z ? lll : (U.z - fIdx.z) * lll + (fIdx.z - l.z) * llU;\n    float k2 = l.z == U.z ? lUl : (U.z - fIdx.z) * lUl + (fIdx.z - l.z) * lUU;\n    float k3 = l.z == U.z ? Ull : (U.z - fIdx.z) * Ull + (fIdx.z - l.z) * UlU;\n    float k4 = l.z == U.z ? UUl : (U.z - fIdx.z) * UUl + (fIdx.z - l.z) * UUU;\n\n    float j1 = l.y == U.y ? k1 : (U.y - fIdx.y) * k1 + (fIdx.y - l.y) * k2;\n    float j2 = l.y == U.y ? k3 : (U.y - fIdx.y) * k3 + (fIdx.y - l.y) * k4;\n\n    return l.x == U.x ? j1 : (U.x - fIdx.x) * j1 + (fIdx.x - l.x) * j2;\n}\n\nfloat inverseDiagonal(ivec3 cell) {\n    if (!checkIdx(cell, u_count - 1)) return 0.0;\n    float d = gridAt(u_A, cell, u_count, u_texLength).w;\n    return d > 0.0 ? 1.0 / d : 0.0;\n}\n\nvoid main() {\n    ivec3 idx = UVtoXYZ(f_uv, u_texLength, u_count);\n    float d = texture2D(u_A, f_uv).w;\n    if (d == 0.0) {\n        gl_FragColor = vec4(0.0);\n        return;\n    }\n\n    // Red-black IC(0), stored in LDL^T form. Every edge joins opposite\n    // colors, so only black pivots depend on previously eliminated cells.\n    bool black = mod(float(idx.x + idx.y + idx.z), 2.0) == 1.0;\n    float pivot = d;\n    if (black) {\n        pivot -= inverseDiagonal(idx - ivec3(1,0,0)) + inverseDiagonal(idx + ivec3(1,0,0))\n               + inverseDiagonal(idx - ivec3(0,1,0)) + inverseDiagonal(idx + ivec3(0,1,0))\n               + inverseDiagonal(idx - ivec3(0,0,1)) + inverseDiagonal(idx + ivec3(0,0,1));\n        if (pivot < 0.25 * d) pivot = d;\n    }\n    gl_FragColor = vec4(1.0 / pivot, float(black), 0.0, 0.0);\n}\n"
 
-/***/ },
-/* 41 */
-/***/ function(module, exports) {
+/***/ }),
+/* 31 */
+/***/ (function(module, exports) {
+
+	module.exports = "precision highp float;\n\nuniform sampler2D u_pcg;\nuniform sampler2D u_A;\nuniform int u_step;\nuniform int u_texLength;\nuniform ivec3 u_count;\nuniform bool u_setS;\nvarying vec2 f_uv;\n\nivec3 toXYZ(int idx, ivec3 count) {\n    int z = idx / (count.x * count.y);\n    int y = (idx - z * (count.x * count.y)) / count.x;\n    int x = idx - y * count.x - z * (count.x * count.y);\n\n    return ivec3(x,y,z);\n}\n\nint toFlat(ivec3 idx, ivec3 count) {\n    return idx.x + idx.y * count.x + idx.z * count.x * count.y;\n}\n\nivec3 UVtoXYZ(vec2 uv, int texLength, ivec3 count) {\n    ivec2 pIdx = ivec2(floor(float(texLength) * uv));\n    int idx = pIdx.x + pIdx.y * texLength;\n    return toXYZ(idx, count);\n}\n\nvec2 XYZtoUV(ivec3 idx, int texLength, ivec3 count) {\n    int i = toFlat(idx, count);\n    int v = i / texLength;\n    int u = i - v * texLength;\n    return (vec2(u, v) + 0.5) / float(texLength);\n}\n\nvec4 gridAt(sampler2D grid, ivec3 idx, ivec3 count, int texLength) {\n    vec2 uv = XYZtoUV(idx, texLength, count);\n    \n    return texture2D(grid, uv);\n}\n\nfloat gridComponentAt(sampler2D grid, ivec3 idx, ivec3 count, int texLength, int c) {\n    vec2 uv = XYZtoUV(idx, texLength, count);\n    \n    if (c == 0) return texture2D(grid, uv)[0];\n    if (c == 1) return texture2D(grid, uv)[1];\n    if (c == 2) return texture2D(grid, uv)[2];\n    if (c == 3) return texture2D(grid, uv)[3];\n    return 0.0;\n}\n\nbool checkIdx(ivec3 idx, ivec3 count) {\n    return all(greaterThanEqual(idx, ivec3(0,0,0))) && all(lessThan(idx, count));\n}\n\nivec3 clampIdx(ivec3 idx, ivec3 low, ivec3 high) {\n    return ivec3(clamp(vec3(idx), vec3(low), vec3(high)));\n}\n\nvec3 fractionalIndexOf(vec3 pos, vec3 min, float cellSize) {\n    return (pos - min) / cellSize;\n}\n\nivec3 indexOf(vec3 pos, vec3 min, float cellSize) {\n    return ivec3(floor(fractionalIndexOf(pos, min, cellSize)));\n}\n\nvec3 positionOf(ivec3 idx, vec3 min, float cellSize) {\n    return vec3(idx)*cellSize + min;\n}\n\n// Scatter and gather must clamp to the same staggered face lattice.\nvec3 faceIndex(vec3 pos, vec3 min, vec3 offset, ivec3 count, float cellSize) {\n    vec3 fIdx = fractionalIndexOf(pos, min, cellSize) + offset;\n    return clamp(fIdx, vec3(0.0), vec3(count - 1) - ceil(abs(offset)));\n}\n\nvec4 gridInterpolate(sampler2D grid, vec3 pos, vec3 min, vec3 offset, ivec3 count, int texLength, float cellSize) {\n    \n    vec3 fIdx = faceIndex(pos, min, offset, count, cellSize);\n    vec3 l = floor(fIdx);\n    vec3 U = ceil(fIdx);\n\n    vec4 lll = gridAt(grid, ivec3(l.x, l.y, l.z), count, texLength);\n    vec4 llU = gridAt(grid, ivec3(l.x, l.y, U.z), count, texLength);\n    vec4 lUl = gridAt(grid, ivec3(l.x, U.y, l.z), count, texLength);\n    vec4 lUU = gridAt(grid, ivec3(l.x, U.y, U.z), count, texLength);\n    vec4 Ull = gridAt(grid, ivec3(U.x, l.y, l.z), count, texLength);\n    vec4 UlU = gridAt(grid, ivec3(U.x, l.y, U.z), count, texLength);\n    vec4 UUl = gridAt(grid, ivec3(U.x, U.y, l.z), count, texLength);\n    vec4 UUU = gridAt(grid, ivec3(U.x, U.y, U.z), count, texLength);\n\n    vec4 k1 = l.z == U.z ? lll : (U.z - fIdx.z) * lll + (fIdx.z - l.z) * llU;\n    vec4 k2 = l.z == U.z ? lUl : (U.z - fIdx.z) * lUl + (fIdx.z - l.z) * lUU;\n    vec4 k3 = l.z == U.z ? Ull : (U.z - fIdx.z) * Ull + (fIdx.z - l.z) * UlU;\n    vec4 k4 = l.z == U.z ? UUl : (U.z - fIdx.z) * UUl + (fIdx.z - l.z) * UUU;\n\n    vec4 j1 = l.y == U.y ? k1 : (U.y - fIdx.y) * k1 + (fIdx.y - l.y) * k2;\n    vec4 j2 = l.y == U.y ? k3 : (U.y - fIdx.y) * k3 + (fIdx.y - l.y) * k4;\n\n    return l.x == U.x ? j1 : (U.x - fIdx.x) * j1 + (fIdx.x - l.x) * j2;\n}\n\nfloat gridComponentInterpolate(sampler2D grid, vec3 pos, vec3 min, vec3 offset, ivec3 count, int texLength, float cellSize, int c) {\n    \n    vec3 fIdx = faceIndex(pos, min, offset, count, cellSize);\n    vec3 l = floor(fIdx);\n    vec3 U = ceil(fIdx);\n\n    float lll = gridComponentAt(grid, ivec3(l.x, l.y, l.z), count, texLength, c);\n    float llU = gridComponentAt(grid, ivec3(l.x, l.y, U.z), count, texLength, c);\n    float lUl = gridComponentAt(grid, ivec3(l.x, U.y, l.z), count, texLength, c);\n    float lUU = gridComponentAt(grid, ivec3(l.x, U.y, U.z), count, texLength, c);\n    float Ull = gridComponentAt(grid, ivec3(U.x, l.y, l.z), count, texLength, c);\n    float UlU = gridComponentAt(grid, ivec3(U.x, l.y, U.z), count, texLength, c);\n    float UUl = gridComponentAt(grid, ivec3(U.x, U.y, l.z), count, texLength, c);\n    float UUU = gridComponentAt(grid, ivec3(U.x, U.y, U.z), count, texLength, c);\n\n    float k1 = l.z == U.z ? lll : (U.z - fIdx.z) * lll + (fIdx.z - l.z) * llU;\n    float k2 = l.z == U.z ? lUl : (U.z - fIdx.z) * lUl + (fIdx.z - l.z) * lUU;\n    float k3 = l.z == U.z ? Ull : (U.z - fIdx.z) * Ull + (fIdx.z - l.z) * UlU;\n    float k4 = l.z == U.z ? UUl : (U.z - fIdx.z) * UUl + (fIdx.z - l.z) * UUU;\n\n    float j1 = l.y == U.y ? k1 : (U.y - fIdx.y) * k1 + (fIdx.y - l.y) * k2;\n    float j2 = l.y == U.y ? k3 : (U.y - fIdx.y) * k3 + (fIdx.y - l.y) * k4;\n\n    return l.x == U.x ? j1 : (U.x - fIdx.x) * j1 + (fIdx.x - l.x) * j2;\n}\n\n// H = I - L D^-1. The stored off-diagonals point in the positive directions.\n// For H, read the entry and the diagonal from the preceding row.\nfloat lowerTerm(ivec3 neighbor, int axis) {\n    if (!checkIdx(neighbor, u_count - 1)) return 0.0;\n    vec2 uv = XYZtoUV(neighbor, u_texLength, u_count);\n    vec4 row = texture2D(u_A, uv);\n    float a = axis == 0 ? row.x : (axis == 1 ? row.y : row.z);\n    return a * texture2D(u_pcg, uv).z / max(row.w, 1.0);\n}\n\nvoid main() {\n    ivec3 idx = UVtoXYZ(f_uv, u_texLength, u_count);\n    vec4 curr = texture2D(u_pcg, f_uv);\n    vec4 row = texture2D(u_A, f_uv);\n    if (row.w == 0.0) {\n        gl_FragColor = vec4(0.0);\n        return;\n    }\n\n    if (u_step == 0) {\n        // H^T r uses the current row's diagonal. The positive boundary\n        // faces occupy allocated padding, and their coefficients are zero.\n        vec3 r = vec3(gridAt(u_pcg, idx + ivec3(1,0,0), u_count, u_texLength).y,\n                      gridAt(u_pcg, idx + ivec3(0,1,0), u_count, u_texLength).y,\n                      gridAt(u_pcg, idx + ivec3(0,0,1), u_count, u_texLength).y);\n        curr.z = curr.y - dot(row.xyz, r) / row.w;\n    } else {\n        // H (H^T r). Only the initial application initializes s.\n        curr.z -= lowerTerm(idx - ivec3(1,0,0), 0)\n                + lowerTerm(idx - ivec3(0,1,0), 1)\n                + lowerTerm(idx - ivec3(0,0,1), 2);\n        if (u_setS) curr.w = curr.z;\n    }\n    gl_FragColor = curr;\n}\n"
+
+/***/ }),
+/* 32 */
+/***/ (function(module, exports) {
+
+	module.exports = "precision highp float;\n\nuniform sampler2D u_pcg;\nuniform sampler2D u_pre;\nuniform ivec3 u_count;\nuniform int u_texLength;\nuniform int u_step;\nuniform bool u_setS;\nvarying vec2 f_uv;\n\nivec3 toXYZ(int idx, ivec3 count) {\n    int z = idx / (count.x * count.y);\n    int y = (idx - z * (count.x * count.y)) / count.x;\n    int x = idx - y * count.x - z * (count.x * count.y);\n\n    return ivec3(x,y,z);\n}\n\nint toFlat(ivec3 idx, ivec3 count) {\n    return idx.x + idx.y * count.x + idx.z * count.x * count.y;\n}\n\nivec3 UVtoXYZ(vec2 uv, int texLength, ivec3 count) {\n    ivec2 pIdx = ivec2(floor(float(texLength) * uv));\n    int idx = pIdx.x + pIdx.y * texLength;\n    return toXYZ(idx, count);\n}\n\nvec2 XYZtoUV(ivec3 idx, int texLength, ivec3 count) {\n    int i = toFlat(idx, count);\n    int v = i / texLength;\n    int u = i - v * texLength;\n    return (vec2(u, v) + 0.5) / float(texLength);\n}\n\nvec4 gridAt(sampler2D grid, ivec3 idx, ivec3 count, int texLength) {\n    vec2 uv = XYZtoUV(idx, texLength, count);\n    \n    return texture2D(grid, uv);\n}\n\nfloat gridComponentAt(sampler2D grid, ivec3 idx, ivec3 count, int texLength, int c) {\n    vec2 uv = XYZtoUV(idx, texLength, count);\n    \n    if (c == 0) return texture2D(grid, uv)[0];\n    if (c == 1) return texture2D(grid, uv)[1];\n    if (c == 2) return texture2D(grid, uv)[2];\n    if (c == 3) return texture2D(grid, uv)[3];\n    return 0.0;\n}\n\nbool checkIdx(ivec3 idx, ivec3 count) {\n    return all(greaterThanEqual(idx, ivec3(0,0,0))) && all(lessThan(idx, count));\n}\n\nivec3 clampIdx(ivec3 idx, ivec3 low, ivec3 high) {\n    return ivec3(clamp(vec3(idx), vec3(low), vec3(high)));\n}\n\nvec3 fractionalIndexOf(vec3 pos, vec3 min, float cellSize) {\n    return (pos - min) / cellSize;\n}\n\nivec3 indexOf(vec3 pos, vec3 min, float cellSize) {\n    return ivec3(floor(fractionalIndexOf(pos, min, cellSize)));\n}\n\nvec3 positionOf(ivec3 idx, vec3 min, float cellSize) {\n    return vec3(idx)*cellSize + min;\n}\n\n// Scatter and gather must clamp to the same staggered face lattice.\nvec3 faceIndex(vec3 pos, vec3 min, vec3 offset, ivec3 count, float cellSize) {\n    vec3 fIdx = fractionalIndexOf(pos, min, cellSize) + offset;\n    return clamp(fIdx, vec3(0.0), vec3(count - 1) - ceil(abs(offset)));\n}\n\nvec4 gridInterpolate(sampler2D grid, vec3 pos, vec3 min, vec3 offset, ivec3 count, int texLength, float cellSize) {\n    \n    vec3 fIdx = faceIndex(pos, min, offset, count, cellSize);\n    vec3 l = floor(fIdx);\n    vec3 U = ceil(fIdx);\n\n    vec4 lll = gridAt(grid, ivec3(l.x, l.y, l.z), count, texLength);\n    vec4 llU = gridAt(grid, ivec3(l.x, l.y, U.z), count, texLength);\n    vec4 lUl = gridAt(grid, ivec3(l.x, U.y, l.z), count, texLength);\n    vec4 lUU = gridAt(grid, ivec3(l.x, U.y, U.z), count, texLength);\n    vec4 Ull = gridAt(grid, ivec3(U.x, l.y, l.z), count, texLength);\n    vec4 UlU = gridAt(grid, ivec3(U.x, l.y, U.z), count, texLength);\n    vec4 UUl = gridAt(grid, ivec3(U.x, U.y, l.z), count, texLength);\n    vec4 UUU = gridAt(grid, ivec3(U.x, U.y, U.z), count, texLength);\n\n    vec4 k1 = l.z == U.z ? lll : (U.z - fIdx.z) * lll + (fIdx.z - l.z) * llU;\n    vec4 k2 = l.z == U.z ? lUl : (U.z - fIdx.z) * lUl + (fIdx.z - l.z) * lUU;\n    vec4 k3 = l.z == U.z ? Ull : (U.z - fIdx.z) * Ull + (fIdx.z - l.z) * UlU;\n    vec4 k4 = l.z == U.z ? UUl : (U.z - fIdx.z) * UUl + (fIdx.z - l.z) * UUU;\n\n    vec4 j1 = l.y == U.y ? k1 : (U.y - fIdx.y) * k1 + (fIdx.y - l.y) * k2;\n    vec4 j2 = l.y == U.y ? k3 : (U.y - fIdx.y) * k3 + (fIdx.y - l.y) * k4;\n\n    return l.x == U.x ? j1 : (U.x - fIdx.x) * j1 + (fIdx.x - l.x) * j2;\n}\n\nfloat gridComponentInterpolate(sampler2D grid, vec3 pos, vec3 min, vec3 offset, ivec3 count, int texLength, float cellSize, int c) {\n    \n    vec3 fIdx = faceIndex(pos, min, offset, count, cellSize);\n    vec3 l = floor(fIdx);\n    vec3 U = ceil(fIdx);\n\n    float lll = gridComponentAt(grid, ivec3(l.x, l.y, l.z), count, texLength, c);\n    float llU = gridComponentAt(grid, ivec3(l.x, l.y, U.z), count, texLength, c);\n    float lUl = gridComponentAt(grid, ivec3(l.x, U.y, l.z), count, texLength, c);\n    float lUU = gridComponentAt(grid, ivec3(l.x, U.y, U.z), count, texLength, c);\n    float Ull = gridComponentAt(grid, ivec3(U.x, l.y, l.z), count, texLength, c);\n    float UlU = gridComponentAt(grid, ivec3(U.x, l.y, U.z), count, texLength, c);\n    float UUl = gridComponentAt(grid, ivec3(U.x, U.y, l.z), count, texLength, c);\n    float UUU = gridComponentAt(grid, ivec3(U.x, U.y, U.z), count, texLength, c);\n\n    float k1 = l.z == U.z ? lll : (U.z - fIdx.z) * lll + (fIdx.z - l.z) * llU;\n    float k2 = l.z == U.z ? lUl : (U.z - fIdx.z) * lUl + (fIdx.z - l.z) * lUU;\n    float k3 = l.z == U.z ? Ull : (U.z - fIdx.z) * Ull + (fIdx.z - l.z) * UlU;\n    float k4 = l.z == U.z ? UUl : (U.z - fIdx.z) * UUl + (fIdx.z - l.z) * UUU;\n\n    float j1 = l.y == U.y ? k1 : (U.y - fIdx.y) * k1 + (fIdx.y - l.y) * k2;\n    float j2 = l.y == U.y ? k3 : (U.y - fIdx.y) * k3 + (fIdx.y - l.y) * k4;\n\n    return l.x == U.x ? j1 : (U.x - fIdx.x) * j1 + (fIdx.x - l.x) * j2;\n}\n\nfloat neighborValue(ivec3 cell) {\n    if (!checkIdx(cell, u_count - 1)) return 0.0;\n    vec2 uv = XYZtoUV(cell, u_texLength, u_count);\n    vec4 neighbor = texture2D(u_pcg, uv);\n    // Nonfluid cells have zero inverse pivot and zero intermediate value.\n    return u_step == 0 ? neighbor.y * texture2D(u_pre, uv).x : neighbor.z;\n}\n\nvoid main() {\n    vec4 curr = texture2D(u_pcg, f_uv);\n    vec2 factor = texture2D(u_pre, f_uv).xy;\n    if (factor.x == 0.0) {\n        gl_FragColor = vec4(0.0);\n        return;\n    }\n\n    // Forward solve and diagonal scaling, then backward substitution.\n    // Red values in the first pass depend only on their own residual.\n    bool black = factor.y == 1.0;\n    if (u_step == 0) curr.z = curr.y * factor.x;\n    if (black == (u_step == 0)) {\n        ivec3 idx = UVtoXYZ(f_uv, u_texLength, u_count);\n        float sum = neighborValue(idx - ivec3(1,0,0)) + neighborValue(idx + ivec3(1,0,0))\n                  + neighborValue(idx - ivec3(0,1,0)) + neighborValue(idx + ivec3(0,1,0))\n                  + neighborValue(idx - ivec3(0,0,1)) + neighborValue(idx + ivec3(0,0,1));\n        curr.z += factor.x * sum;\n    }\n    if (u_step == 1 && u_setS) curr.w = curr.z;\n    gl_FragColor = curr;\n}\n"
+
+/***/ }),
+/* 33 */
+/***/ (function(module, exports) {
+
+	module.exports = "\nattribute float v_id;\nuniform ivec3 u_count;\nuniform int u_texLength;\nuniform sampler2D u_pcg;\nvarying vec4 val;\nvarying float keep;\nuniform bool u_preconditioned;\n\nivec3 toXYZ(int idx, ivec3 count) {\n    int z = idx / (count.x * count.y);\n    int y = (idx - z * (count.x * count.y)) / count.x;\n    int x = idx - y * count.x - z * (count.x * count.y);\n\n    return ivec3(x,y,z);\n}\n\nint toFlat(ivec3 idx, ivec3 count) {\n    return idx.x + idx.y * count.x + idx.z * count.x * count.y;\n}\n\nivec3 UVtoXYZ(vec2 uv, int texLength, ivec3 count) {\n    ivec2 pIdx = ivec2(floor(float(texLength) * uv));\n    int idx = pIdx.x + pIdx.y * texLength;\n    return toXYZ(idx, count);\n}\n\nvec2 XYZtoUV(ivec3 idx, int texLength, ivec3 count) {\n    int i = toFlat(idx, count);\n    int v = i / texLength;\n    int u = i - v * texLength;\n    return (vec2(u, v) + 0.5) / float(texLength);\n}\n\nvec4 gridAt(sampler2D grid, ivec3 idx, ivec3 count, int texLength) {\n    vec2 uv = XYZtoUV(idx, texLength, count);\n    \n    return texture2D(grid, uv);\n}\n\nfloat gridComponentAt(sampler2D grid, ivec3 idx, ivec3 count, int texLength, int c) {\n    vec2 uv = XYZtoUV(idx, texLength, count);\n    \n    if (c == 0) return texture2D(grid, uv)[0];\n    if (c == 1) return texture2D(grid, uv)[1];\n    if (c == 2) return texture2D(grid, uv)[2];\n    if (c == 3) return texture2D(grid, uv)[3];\n    return 0.0;\n}\n\nbool checkIdx(ivec3 idx, ivec3 count) {\n    return all(greaterThanEqual(idx, ivec3(0,0,0))) && all(lessThan(idx, count));\n}\n\nivec3 clampIdx(ivec3 idx, ivec3 low, ivec3 high) {\n    return ivec3(clamp(vec3(idx), vec3(low), vec3(high)));\n}\n\nvec3 fractionalIndexOf(vec3 pos, vec3 min, float cellSize) {\n    return (pos - min) / cellSize;\n}\n\nivec3 indexOf(vec3 pos, vec3 min, float cellSize) {\n    return ivec3(floor(fractionalIndexOf(pos, min, cellSize)));\n}\n\nvec3 positionOf(ivec3 idx, vec3 min, float cellSize) {\n    return vec3(idx)*cellSize + min;\n}\n\n// Scatter and gather must clamp to the same staggered face lattice.\nvec3 faceIndex(vec3 pos, vec3 min, vec3 offset, ivec3 count, float cellSize) {\n    vec3 fIdx = fractionalIndexOf(pos, min, cellSize) + offset;\n    return clamp(fIdx, vec3(0.0), vec3(count - 1) - ceil(abs(offset)));\n}\n\nvec4 gridInterpolate(sampler2D grid, vec3 pos, vec3 min, vec3 offset, ivec3 count, int texLength, float cellSize) {\n    \n    vec3 fIdx = faceIndex(pos, min, offset, count, cellSize);\n    vec3 l = floor(fIdx);\n    vec3 U = ceil(fIdx);\n\n    vec4 lll = gridAt(grid, ivec3(l.x, l.y, l.z), count, texLength);\n    vec4 llU = gridAt(grid, ivec3(l.x, l.y, U.z), count, texLength);\n    vec4 lUl = gridAt(grid, ivec3(l.x, U.y, l.z), count, texLength);\n    vec4 lUU = gridAt(grid, ivec3(l.x, U.y, U.z), count, texLength);\n    vec4 Ull = gridAt(grid, ivec3(U.x, l.y, l.z), count, texLength);\n    vec4 UlU = gridAt(grid, ivec3(U.x, l.y, U.z), count, texLength);\n    vec4 UUl = gridAt(grid, ivec3(U.x, U.y, l.z), count, texLength);\n    vec4 UUU = gridAt(grid, ivec3(U.x, U.y, U.z), count, texLength);\n\n    vec4 k1 = l.z == U.z ? lll : (U.z - fIdx.z) * lll + (fIdx.z - l.z) * llU;\n    vec4 k2 = l.z == U.z ? lUl : (U.z - fIdx.z) * lUl + (fIdx.z - l.z) * lUU;\n    vec4 k3 = l.z == U.z ? Ull : (U.z - fIdx.z) * Ull + (fIdx.z - l.z) * UlU;\n    vec4 k4 = l.z == U.z ? UUl : (U.z - fIdx.z) * UUl + (fIdx.z - l.z) * UUU;\n\n    vec4 j1 = l.y == U.y ? k1 : (U.y - fIdx.y) * k1 + (fIdx.y - l.y) * k2;\n    vec4 j2 = l.y == U.y ? k3 : (U.y - fIdx.y) * k3 + (fIdx.y - l.y) * k4;\n\n    return l.x == U.x ? j1 : (U.x - fIdx.x) * j1 + (fIdx.x - l.x) * j2;\n}\n\nfloat gridComponentInterpolate(sampler2D grid, vec3 pos, vec3 min, vec3 offset, ivec3 count, int texLength, float cellSize, int c) {\n    \n    vec3 fIdx = faceIndex(pos, min, offset, count, cellSize);\n    vec3 l = floor(fIdx);\n    vec3 U = ceil(fIdx);\n\n    float lll = gridComponentAt(grid, ivec3(l.x, l.y, l.z), count, texLength, c);\n    float llU = gridComponentAt(grid, ivec3(l.x, l.y, U.z), count, texLength, c);\n    float lUl = gridComponentAt(grid, ivec3(l.x, U.y, l.z), count, texLength, c);\n    float lUU = gridComponentAt(grid, ivec3(l.x, U.y, U.z), count, texLength, c);\n    float Ull = gridComponentAt(grid, ivec3(U.x, l.y, l.z), count, texLength, c);\n    float UlU = gridComponentAt(grid, ivec3(U.x, l.y, U.z), count, texLength, c);\n    float UUl = gridComponentAt(grid, ivec3(U.x, U.y, l.z), count, texLength, c);\n    float UUU = gridComponentAt(grid, ivec3(U.x, U.y, U.z), count, texLength, c);\n\n    float k1 = l.z == U.z ? lll : (U.z - fIdx.z) * lll + (fIdx.z - l.z) * llU;\n    float k2 = l.z == U.z ? lUl : (U.z - fIdx.z) * lUl + (fIdx.z - l.z) * lUU;\n    float k3 = l.z == U.z ? Ull : (U.z - fIdx.z) * Ull + (fIdx.z - l.z) * UlU;\n    float k4 = l.z == U.z ? UUl : (U.z - fIdx.z) * UUl + (fIdx.z - l.z) * UUU;\n\n    float j1 = l.y == U.y ? k1 : (U.y - fIdx.y) * k1 + (fIdx.y - l.y) * k2;\n    float j2 = l.y == U.y ? k3 : (U.y - fIdx.y) * k3 + (fIdx.y - l.y) * k4;\n\n    return l.x == U.x ? j1 : (U.x - fIdx.x) * j1 + (fIdx.x - l.x) * j2;\n}\n\nvoid main() {\n  gl_PointSize = 1.0;\n\n  int id = int(v_id);\n\n  ivec3 idx = toXYZ(id, u_count);\n\n  vec4 texVal = texture2D(u_pcg, XYZtoUV(idx, u_texLength, u_count));\n\n  keep = 1.0;\n\n  if (u_preconditioned) {\n    texVal[0] = texVal[1] * texVal[2];\n  } else {\n    texVal[0] = texVal[1] * texVal[1];\n  }\n  \n  val = texVal;\n\n  if (!checkIdx(idx, u_count-1)) val = vec4(0);\n\n  gl_Position = vec4(0,0,0,1);\n}"
+
+/***/ }),
+/* 34 */
+/***/ (function(module, exports) {
 
 	module.exports = "\nprecision highp float;\n\nvarying vec4 val;\nvarying float keep;\n\nvoid main() {\n  if (keep != 1.0) discard;\n  gl_FragColor = val;\n}"
 
-/***/ },
+/***/ }),
+/* 35 */
+/***/ (function(module, exports) {
+
+	module.exports = "\nprecision highp float;\n\nuniform sampler2D u_A;\nuniform sampler2D u_pcg;\nuniform ivec3 u_count;\nuniform int u_texLength;\nuniform float u_scale;\n\nvarying vec2 f_uv;\n\nivec3 toXYZ(int idx, ivec3 count) {\n    int z = idx / (count.x * count.y);\n    int y = (idx - z * (count.x * count.y)) / count.x;\n    int x = idx - y * count.x - z * (count.x * count.y);\n\n    return ivec3(x,y,z);\n}\n\nint toFlat(ivec3 idx, ivec3 count) {\n    return idx.x + idx.y * count.x + idx.z * count.x * count.y;\n}\n\nivec3 UVtoXYZ(vec2 uv, int texLength, ivec3 count) {\n    ivec2 pIdx = ivec2(floor(float(texLength) * uv));\n    int idx = pIdx.x + pIdx.y * texLength;\n    return toXYZ(idx, count);\n}\n\nvec2 XYZtoUV(ivec3 idx, int texLength, ivec3 count) {\n    int i = toFlat(idx, count);\n    int v = i / texLength;\n    int u = i - v * texLength;\n    return (vec2(u, v) + 0.5) / float(texLength);\n}\n\nvec4 gridAt(sampler2D grid, ivec3 idx, ivec3 count, int texLength) {\n    vec2 uv = XYZtoUV(idx, texLength, count);\n    \n    return texture2D(grid, uv);\n}\n\nfloat gridComponentAt(sampler2D grid, ivec3 idx, ivec3 count, int texLength, int c) {\n    vec2 uv = XYZtoUV(idx, texLength, count);\n    \n    if (c == 0) return texture2D(grid, uv)[0];\n    if (c == 1) return texture2D(grid, uv)[1];\n    if (c == 2) return texture2D(grid, uv)[2];\n    if (c == 3) return texture2D(grid, uv)[3];\n    return 0.0;\n}\n\nbool checkIdx(ivec3 idx, ivec3 count) {\n    return all(greaterThanEqual(idx, ivec3(0,0,0))) && all(lessThan(idx, count));\n}\n\nivec3 clampIdx(ivec3 idx, ivec3 low, ivec3 high) {\n    return ivec3(clamp(vec3(idx), vec3(low), vec3(high)));\n}\n\nvec3 fractionalIndexOf(vec3 pos, vec3 min, float cellSize) {\n    return (pos - min) / cellSize;\n}\n\nivec3 indexOf(vec3 pos, vec3 min, float cellSize) {\n    return ivec3(floor(fractionalIndexOf(pos, min, cellSize)));\n}\n\nvec3 positionOf(ivec3 idx, vec3 min, float cellSize) {\n    return vec3(idx)*cellSize + min;\n}\n\n// Scatter and gather must clamp to the same staggered face lattice.\nvec3 faceIndex(vec3 pos, vec3 min, vec3 offset, ivec3 count, float cellSize) {\n    vec3 fIdx = fractionalIndexOf(pos, min, cellSize) + offset;\n    return clamp(fIdx, vec3(0.0), vec3(count - 1) - ceil(abs(offset)));\n}\n\nvec4 gridInterpolate(sampler2D grid, vec3 pos, vec3 min, vec3 offset, ivec3 count, int texLength, float cellSize) {\n    \n    vec3 fIdx = faceIndex(pos, min, offset, count, cellSize);\n    vec3 l = floor(fIdx);\n    vec3 U = ceil(fIdx);\n\n    vec4 lll = gridAt(grid, ivec3(l.x, l.y, l.z), count, texLength);\n    vec4 llU = gridAt(grid, ivec3(l.x, l.y, U.z), count, texLength);\n    vec4 lUl = gridAt(grid, ivec3(l.x, U.y, l.z), count, texLength);\n    vec4 lUU = gridAt(grid, ivec3(l.x, U.y, U.z), count, texLength);\n    vec4 Ull = gridAt(grid, ivec3(U.x, l.y, l.z), count, texLength);\n    vec4 UlU = gridAt(grid, ivec3(U.x, l.y, U.z), count, texLength);\n    vec4 UUl = gridAt(grid, ivec3(U.x, U.y, l.z), count, texLength);\n    vec4 UUU = gridAt(grid, ivec3(U.x, U.y, U.z), count, texLength);\n\n    vec4 k1 = l.z == U.z ? lll : (U.z - fIdx.z) * lll + (fIdx.z - l.z) * llU;\n    vec4 k2 = l.z == U.z ? lUl : (U.z - fIdx.z) * lUl + (fIdx.z - l.z) * lUU;\n    vec4 k3 = l.z == U.z ? Ull : (U.z - fIdx.z) * Ull + (fIdx.z - l.z) * UlU;\n    vec4 k4 = l.z == U.z ? UUl : (U.z - fIdx.z) * UUl + (fIdx.z - l.z) * UUU;\n\n    vec4 j1 = l.y == U.y ? k1 : (U.y - fIdx.y) * k1 + (fIdx.y - l.y) * k2;\n    vec4 j2 = l.y == U.y ? k3 : (U.y - fIdx.y) * k3 + (fIdx.y - l.y) * k4;\n\n    return l.x == U.x ? j1 : (U.x - fIdx.x) * j1 + (fIdx.x - l.x) * j2;\n}\n\nfloat gridComponentInterpolate(sampler2D grid, vec3 pos, vec3 min, vec3 offset, ivec3 count, int texLength, float cellSize, int c) {\n    \n    vec3 fIdx = faceIndex(pos, min, offset, count, cellSize);\n    vec3 l = floor(fIdx);\n    vec3 U = ceil(fIdx);\n\n    float lll = gridComponentAt(grid, ivec3(l.x, l.y, l.z), count, texLength, c);\n    float llU = gridComponentAt(grid, ivec3(l.x, l.y, U.z), count, texLength, c);\n    float lUl = gridComponentAt(grid, ivec3(l.x, U.y, l.z), count, texLength, c);\n    float lUU = gridComponentAt(grid, ivec3(l.x, U.y, U.z), count, texLength, c);\n    float Ull = gridComponentAt(grid, ivec3(U.x, l.y, l.z), count, texLength, c);\n    float UlU = gridComponentAt(grid, ivec3(U.x, l.y, U.z), count, texLength, c);\n    float UUl = gridComponentAt(grid, ivec3(U.x, U.y, l.z), count, texLength, c);\n    float UUU = gridComponentAt(grid, ivec3(U.x, U.y, U.z), count, texLength, c);\n\n    float k1 = l.z == U.z ? lll : (U.z - fIdx.z) * lll + (fIdx.z - l.z) * llU;\n    float k2 = l.z == U.z ? lUl : (U.z - fIdx.z) * lUl + (fIdx.z - l.z) * lUU;\n    float k3 = l.z == U.z ? Ull : (U.z - fIdx.z) * Ull + (fIdx.z - l.z) * UlU;\n    float k4 = l.z == U.z ? UUl : (U.z - fIdx.z) * UUl + (fIdx.z - l.z) * UUU;\n\n    float j1 = l.y == U.y ? k1 : (U.y - fIdx.y) * k1 + (fIdx.y - l.y) * k2;\n    float j2 = l.y == U.y ? k3 : (U.y - fIdx.y) * k3 + (fIdx.y - l.y) * k4;\n\n    return l.x == U.x ? j1 : (U.x - fIdx.x) * j1 + (fIdx.x - l.x) * j2;\n}\n\n#define GET(grid, uv, c) (texture2D(grid, uv)[c])\n#define Aplusi(uv) GET(u_A, uv, 0)\n#define Aplusj(uv) GET(u_A, uv, 1)\n#define Aplusk(uv) GET(u_A, uv, 2)\n#define Adiag(uv) GET(u_A, uv, 3)\n\nvoid main() {\n  ivec3 idx = UVtoXYZ(f_uv, u_texLength, u_count);\n  vec4 curr = texture2D(u_pcg, f_uv);\n  if (Adiag(f_uv) == 0.0) {\n    gl_FragColor = vec4(0.0);\n    return;\n  }\n\n  ivec3 mIi = idx - ivec3(1,0,0);\n  ivec3 mJi = idx - ivec3(0,1,0);\n  ivec3 mKi = idx - ivec3(0,0,1);\n  ivec3 pIi = idx + ivec3(1,0,0);\n  ivec3 pJi = idx + ivec3(0,1,0);\n  ivec3 pKi = idx + ivec3(0,0,1);\n\n  vec2 mI = XYZtoUV(mIi, u_texLength, u_count);\n  vec2 mJ = XYZtoUV(mJi, u_texLength, u_count);\n  vec2 mK = XYZtoUV(mKi, u_texLength, u_count);\n  vec2 pI = XYZtoUV(pIi, u_texLength, u_count);\n  vec2 pJ = XYZtoUV(pJi, u_texLength, u_count);\n  vec2 pK = XYZtoUV(pKi, u_texLength, u_count);\n\n  float val = 0.0;\n  if (checkIdx(mIi, u_count - 1)) {\n    val += Aplusi(mI) * GET(u_pcg, mI, 3);\n  }\n  if (checkIdx(mJi, u_count - 1)) {\n    val += Aplusj(mJ) * GET(u_pcg, mJ, 3);\n  }\n  if (checkIdx(mKi, u_count - 1)) {\n    val += Aplusk(mK) * GET(u_pcg, mK, 3);\n  }\n\n  val += Adiag(f_uv) * GET(u_pcg, f_uv, 3);\n\n  if (checkIdx(pIi, u_count - 1)) {\n    val += Aplusi(f_uv) * GET(u_pcg, pI, 3);\n  }\n  if (checkIdx(pJi, u_count - 1)) {\n    val += Aplusj(f_uv) * GET(u_pcg, pJ, 3);\n  }\n  if (checkIdx(pKi, u_count - 1)) {\n    val += Aplusk(f_uv) * GET(u_pcg, pK, 3);\n  }\n\n  curr[2] = u_scale * val;\n  gl_FragColor = curr;\n}\n"
+
+/***/ }),
+/* 36 */
+/***/ (function(module, exports) {
+
+	module.exports = "\nattribute float v_id;\nuniform ivec3 u_count;\nuniform int u_texLength;\nuniform sampler2D u_pcg;\nvarying vec4 val;\nvarying float keep;\n\nivec3 toXYZ(int idx, ivec3 count) {\n    int z = idx / (count.x * count.y);\n    int y = (idx - z * (count.x * count.y)) / count.x;\n    int x = idx - y * count.x - z * (count.x * count.y);\n\n    return ivec3(x,y,z);\n}\n\nint toFlat(ivec3 idx, ivec3 count) {\n    return idx.x + idx.y * count.x + idx.z * count.x * count.y;\n}\n\nivec3 UVtoXYZ(vec2 uv, int texLength, ivec3 count) {\n    ivec2 pIdx = ivec2(floor(float(texLength) * uv));\n    int idx = pIdx.x + pIdx.y * texLength;\n    return toXYZ(idx, count);\n}\n\nvec2 XYZtoUV(ivec3 idx, int texLength, ivec3 count) {\n    int i = toFlat(idx, count);\n    int v = i / texLength;\n    int u = i - v * texLength;\n    return (vec2(u, v) + 0.5) / float(texLength);\n}\n\nvec4 gridAt(sampler2D grid, ivec3 idx, ivec3 count, int texLength) {\n    vec2 uv = XYZtoUV(idx, texLength, count);\n    \n    return texture2D(grid, uv);\n}\n\nfloat gridComponentAt(sampler2D grid, ivec3 idx, ivec3 count, int texLength, int c) {\n    vec2 uv = XYZtoUV(idx, texLength, count);\n    \n    if (c == 0) return texture2D(grid, uv)[0];\n    if (c == 1) return texture2D(grid, uv)[1];\n    if (c == 2) return texture2D(grid, uv)[2];\n    if (c == 3) return texture2D(grid, uv)[3];\n    return 0.0;\n}\n\nbool checkIdx(ivec3 idx, ivec3 count) {\n    return all(greaterThanEqual(idx, ivec3(0,0,0))) && all(lessThan(idx, count));\n}\n\nivec3 clampIdx(ivec3 idx, ivec3 low, ivec3 high) {\n    return ivec3(clamp(vec3(idx), vec3(low), vec3(high)));\n}\n\nvec3 fractionalIndexOf(vec3 pos, vec3 min, float cellSize) {\n    return (pos - min) / cellSize;\n}\n\nivec3 indexOf(vec3 pos, vec3 min, float cellSize) {\n    return ivec3(floor(fractionalIndexOf(pos, min, cellSize)));\n}\n\nvec3 positionOf(ivec3 idx, vec3 min, float cellSize) {\n    return vec3(idx)*cellSize + min;\n}\n\n// Scatter and gather must clamp to the same staggered face lattice.\nvec3 faceIndex(vec3 pos, vec3 min, vec3 offset, ivec3 count, float cellSize) {\n    vec3 fIdx = fractionalIndexOf(pos, min, cellSize) + offset;\n    return clamp(fIdx, vec3(0.0), vec3(count - 1) - ceil(abs(offset)));\n}\n\nvec4 gridInterpolate(sampler2D grid, vec3 pos, vec3 min, vec3 offset, ivec3 count, int texLength, float cellSize) {\n    \n    vec3 fIdx = faceIndex(pos, min, offset, count, cellSize);\n    vec3 l = floor(fIdx);\n    vec3 U = ceil(fIdx);\n\n    vec4 lll = gridAt(grid, ivec3(l.x, l.y, l.z), count, texLength);\n    vec4 llU = gridAt(grid, ivec3(l.x, l.y, U.z), count, texLength);\n    vec4 lUl = gridAt(grid, ivec3(l.x, U.y, l.z), count, texLength);\n    vec4 lUU = gridAt(grid, ivec3(l.x, U.y, U.z), count, texLength);\n    vec4 Ull = gridAt(grid, ivec3(U.x, l.y, l.z), count, texLength);\n    vec4 UlU = gridAt(grid, ivec3(U.x, l.y, U.z), count, texLength);\n    vec4 UUl = gridAt(grid, ivec3(U.x, U.y, l.z), count, texLength);\n    vec4 UUU = gridAt(grid, ivec3(U.x, U.y, U.z), count, texLength);\n\n    vec4 k1 = l.z == U.z ? lll : (U.z - fIdx.z) * lll + (fIdx.z - l.z) * llU;\n    vec4 k2 = l.z == U.z ? lUl : (U.z - fIdx.z) * lUl + (fIdx.z - l.z) * lUU;\n    vec4 k3 = l.z == U.z ? Ull : (U.z - fIdx.z) * Ull + (fIdx.z - l.z) * UlU;\n    vec4 k4 = l.z == U.z ? UUl : (U.z - fIdx.z) * UUl + (fIdx.z - l.z) * UUU;\n\n    vec4 j1 = l.y == U.y ? k1 : (U.y - fIdx.y) * k1 + (fIdx.y - l.y) * k2;\n    vec4 j2 = l.y == U.y ? k3 : (U.y - fIdx.y) * k3 + (fIdx.y - l.y) * k4;\n\n    return l.x == U.x ? j1 : (U.x - fIdx.x) * j1 + (fIdx.x - l.x) * j2;\n}\n\nfloat gridComponentInterpolate(sampler2D grid, vec3 pos, vec3 min, vec3 offset, ivec3 count, int texLength, float cellSize, int c) {\n    \n    vec3 fIdx = faceIndex(pos, min, offset, count, cellSize);\n    vec3 l = floor(fIdx);\n    vec3 U = ceil(fIdx);\n\n    float lll = gridComponentAt(grid, ivec3(l.x, l.y, l.z), count, texLength, c);\n    float llU = gridComponentAt(grid, ivec3(l.x, l.y, U.z), count, texLength, c);\n    float lUl = gridComponentAt(grid, ivec3(l.x, U.y, l.z), count, texLength, c);\n    float lUU = gridComponentAt(grid, ivec3(l.x, U.y, U.z), count, texLength, c);\n    float Ull = gridComponentAt(grid, ivec3(U.x, l.y, l.z), count, texLength, c);\n    float UlU = gridComponentAt(grid, ivec3(U.x, l.y, U.z), count, texLength, c);\n    float UUl = gridComponentAt(grid, ivec3(U.x, U.y, l.z), count, texLength, c);\n    float UUU = gridComponentAt(grid, ivec3(U.x, U.y, U.z), count, texLength, c);\n\n    float k1 = l.z == U.z ? lll : (U.z - fIdx.z) * lll + (fIdx.z - l.z) * llU;\n    float k2 = l.z == U.z ? lUl : (U.z - fIdx.z) * lUl + (fIdx.z - l.z) * lUU;\n    float k3 = l.z == U.z ? Ull : (U.z - fIdx.z) * Ull + (fIdx.z - l.z) * UlU;\n    float k4 = l.z == U.z ? UUl : (U.z - fIdx.z) * UUl + (fIdx.z - l.z) * UUU;\n\n    float j1 = l.y == U.y ? k1 : (U.y - fIdx.y) * k1 + (fIdx.y - l.y) * k2;\n    float j2 = l.y == U.y ? k3 : (U.y - fIdx.y) * k3 + (fIdx.y - l.y) * k4;\n\n    return l.x == U.x ? j1 : (U.x - fIdx.x) * j1 + (fIdx.x - l.x) * j2;\n}\n\nvoid main() {\n  gl_PointSize = 1.0;\n\n  int id = int(v_id);\n\n  ivec3 idx = toXYZ(id, u_count);\n\n  vec4 texVal = texture2D(u_pcg, XYZtoUV(idx, u_texLength, u_count));\n\n  keep = 1.0;\n  // val = vec4(vec3(texVal[1]), 1);\n  // val = vec4(2);\n  texVal[0] = texVal[2] * texVal[3];\n  val = texVal;\n\n  if (!checkIdx(idx, u_count-1)) val = vec4(0);\n\n  gl_Position = vec4(0,0,0,1);\n}"
+
+/***/ }),
+/* 37 */
+/***/ (function(module, exports) {
+
+	module.exports = "precision highp float;\n\nuniform sampler2D u_pcg;\nuniform sampler2D u_const;\nuniform float u_sigmaRow;\nvarying vec2 f_uv;\n\nvoid main() {\n    vec4 curr = texture2D(u_pcg, f_uv);\n    float sigma = texture2D(u_const, vec2(0.0, u_sigmaRow)).x;\n    float sAs = texture2D(u_const, vec2(1.0, 0.0)).x;\n    float alpha = sigma > 0.0 && sAs > 0.0 ? sigma / sAs : 0.0;\n    curr.x += alpha * curr.w;\n    curr.y -= alpha * curr.z;\n    gl_FragColor = curr;\n}\n"
+
+/***/ }),
+/* 38 */
+/***/ (function(module, exports) {
+
+	module.exports = "precision highp float;\n\nuniform sampler2D u_pcg;\nuniform sampler2D u_const;\nuniform float u_sigmaRow;\nuniform bool u_preconditioned;\nvarying vec2 f_uv;\n\nvoid main() {\n    vec4 curr = texture2D(u_pcg, f_uv);\n    float sigma = texture2D(u_const, vec2(0.0, u_sigmaRow)).x;\n    float sigmaNew = texture2D(u_const, vec2(0.0, 1.0 - u_sigmaRow)).x;\n    float beta = sigma > 0.0 ? sigmaNew / sigma : 0.0;\n    // Without preconditioning, z still holds A*s. CG needs the new residual.\n    curr.w = (u_preconditioned ? curr.z : curr.y) + beta * curr.w;\n    gl_FragColor = curr;\n}\n"
+
+/***/ }),
+/* 39 */
+/***/ (function(module, exports) {
+
+	module.exports = "precision highp float;\n\nuniform sampler2D u_grid;\nuniform sampler2D u_types;\nuniform sampler2D u_pcg;\nuniform float u_scale;\nuniform int u_texLength;\nuniform ivec3 u_count;\nvarying vec2 f_uv;\n\nivec3 toXYZ(int idx, ivec3 count) {\n    int z = idx / (count.x * count.y);\n    int y = (idx - z * (count.x * count.y)) / count.x;\n    int x = idx - y * count.x - z * (count.x * count.y);\n\n    return ivec3(x,y,z);\n}\n\nint toFlat(ivec3 idx, ivec3 count) {\n    return idx.x + idx.y * count.x + idx.z * count.x * count.y;\n}\n\nivec3 UVtoXYZ(vec2 uv, int texLength, ivec3 count) {\n    ivec2 pIdx = ivec2(floor(float(texLength) * uv));\n    int idx = pIdx.x + pIdx.y * texLength;\n    return toXYZ(idx, count);\n}\n\nvec2 XYZtoUV(ivec3 idx, int texLength, ivec3 count) {\n    int i = toFlat(idx, count);\n    int v = i / texLength;\n    int u = i - v * texLength;\n    return (vec2(u, v) + 0.5) / float(texLength);\n}\n\nvec4 gridAt(sampler2D grid, ivec3 idx, ivec3 count, int texLength) {\n    vec2 uv = XYZtoUV(idx, texLength, count);\n    \n    return texture2D(grid, uv);\n}\n\nfloat gridComponentAt(sampler2D grid, ivec3 idx, ivec3 count, int texLength, int c) {\n    vec2 uv = XYZtoUV(idx, texLength, count);\n    \n    if (c == 0) return texture2D(grid, uv)[0];\n    if (c == 1) return texture2D(grid, uv)[1];\n    if (c == 2) return texture2D(grid, uv)[2];\n    if (c == 3) return texture2D(grid, uv)[3];\n    return 0.0;\n}\n\nbool checkIdx(ivec3 idx, ivec3 count) {\n    return all(greaterThanEqual(idx, ivec3(0,0,0))) && all(lessThan(idx, count));\n}\n\nivec3 clampIdx(ivec3 idx, ivec3 low, ivec3 high) {\n    return ivec3(clamp(vec3(idx), vec3(low), vec3(high)));\n}\n\nvec3 fractionalIndexOf(vec3 pos, vec3 min, float cellSize) {\n    return (pos - min) / cellSize;\n}\n\nivec3 indexOf(vec3 pos, vec3 min, float cellSize) {\n    return ivec3(floor(fractionalIndexOf(pos, min, cellSize)));\n}\n\nvec3 positionOf(ivec3 idx, vec3 min, float cellSize) {\n    return vec3(idx)*cellSize + min;\n}\n\n// Scatter and gather must clamp to the same staggered face lattice.\nvec3 faceIndex(vec3 pos, vec3 min, vec3 offset, ivec3 count, float cellSize) {\n    vec3 fIdx = fractionalIndexOf(pos, min, cellSize) + offset;\n    return clamp(fIdx, vec3(0.0), vec3(count - 1) - ceil(abs(offset)));\n}\n\nvec4 gridInterpolate(sampler2D grid, vec3 pos, vec3 min, vec3 offset, ivec3 count, int texLength, float cellSize) {\n    \n    vec3 fIdx = faceIndex(pos, min, offset, count, cellSize);\n    vec3 l = floor(fIdx);\n    vec3 U = ceil(fIdx);\n\n    vec4 lll = gridAt(grid, ivec3(l.x, l.y, l.z), count, texLength);\n    vec4 llU = gridAt(grid, ivec3(l.x, l.y, U.z), count, texLength);\n    vec4 lUl = gridAt(grid, ivec3(l.x, U.y, l.z), count, texLength);\n    vec4 lUU = gridAt(grid, ivec3(l.x, U.y, U.z), count, texLength);\n    vec4 Ull = gridAt(grid, ivec3(U.x, l.y, l.z), count, texLength);\n    vec4 UlU = gridAt(grid, ivec3(U.x, l.y, U.z), count, texLength);\n    vec4 UUl = gridAt(grid, ivec3(U.x, U.y, l.z), count, texLength);\n    vec4 UUU = gridAt(grid, ivec3(U.x, U.y, U.z), count, texLength);\n\n    vec4 k1 = l.z == U.z ? lll : (U.z - fIdx.z) * lll + (fIdx.z - l.z) * llU;\n    vec4 k2 = l.z == U.z ? lUl : (U.z - fIdx.z) * lUl + (fIdx.z - l.z) * lUU;\n    vec4 k3 = l.z == U.z ? Ull : (U.z - fIdx.z) * Ull + (fIdx.z - l.z) * UlU;\n    vec4 k4 = l.z == U.z ? UUl : (U.z - fIdx.z) * UUl + (fIdx.z - l.z) * UUU;\n\n    vec4 j1 = l.y == U.y ? k1 : (U.y - fIdx.y) * k1 + (fIdx.y - l.y) * k2;\n    vec4 j2 = l.y == U.y ? k3 : (U.y - fIdx.y) * k3 + (fIdx.y - l.y) * k4;\n\n    return l.x == U.x ? j1 : (U.x - fIdx.x) * j1 + (fIdx.x - l.x) * j2;\n}\n\nfloat gridComponentInterpolate(sampler2D grid, vec3 pos, vec3 min, vec3 offset, ivec3 count, int texLength, float cellSize, int c) {\n    \n    vec3 fIdx = faceIndex(pos, min, offset, count, cellSize);\n    vec3 l = floor(fIdx);\n    vec3 U = ceil(fIdx);\n\n    float lll = gridComponentAt(grid, ivec3(l.x, l.y, l.z), count, texLength, c);\n    float llU = gridComponentAt(grid, ivec3(l.x, l.y, U.z), count, texLength, c);\n    float lUl = gridComponentAt(grid, ivec3(l.x, U.y, l.z), count, texLength, c);\n    float lUU = gridComponentAt(grid, ivec3(l.x, U.y, U.z), count, texLength, c);\n    float Ull = gridComponentAt(grid, ivec3(U.x, l.y, l.z), count, texLength, c);\n    float UlU = gridComponentAt(grid, ivec3(U.x, l.y, U.z), count, texLength, c);\n    float UUl = gridComponentAt(grid, ivec3(U.x, U.y, l.z), count, texLength, c);\n    float UUU = gridComponentAt(grid, ivec3(U.x, U.y, U.z), count, texLength, c);\n\n    float k1 = l.z == U.z ? lll : (U.z - fIdx.z) * lll + (fIdx.z - l.z) * llU;\n    float k2 = l.z == U.z ? lUl : (U.z - fIdx.z) * lUl + (fIdx.z - l.z) * lUU;\n    float k3 = l.z == U.z ? Ull : (U.z - fIdx.z) * Ull + (fIdx.z - l.z) * UlU;\n    float k4 = l.z == U.z ? UUl : (U.z - fIdx.z) * UUl + (fIdx.z - l.z) * UUU;\n\n    float j1 = l.y == U.y ? k1 : (U.y - fIdx.y) * k1 + (fIdx.y - l.y) * k2;\n    float j2 = l.y == U.y ? k3 : (U.y - fIdx.y) * k3 + (fIdx.y - l.y) * k4;\n\n    return l.x == U.x ? j1 : (U.x - fIdx.x) * j1 + (fIdx.x - l.x) * j2;\n}\n\nfloat projectFace(float velocity, ivec3 lo, float pressure) {\n    if (!checkIdx(lo, u_count - 1)) return 0.0;\n    vec2 uv = XYZtoUV(lo, u_texLength, u_count);\n    if (texture2D(u_types, uv).r == 2.0) return 0.0;\n    // Air has zero pressure, so an air-air face is unchanged.\n    return velocity - u_scale * (pressure - texture2D(u_pcg, uv).r);\n}\n\nvoid main() {\n    ivec3 idx = UVtoXYZ(f_uv, u_texLength, u_count);\n    vec4 velocity = texture2D(u_grid, f_uv);\n    if (!checkIdx(idx, u_count - 1) || texture2D(u_types, f_uv).r == 2.0) {\n        velocity.xyz = vec3(0.0);\n    } else {\n        float pressure = texture2D(u_pcg, f_uv).r;\n        velocity.x = projectFace(velocity.x, idx - ivec3(1,0,0), pressure);\n        velocity.y = projectFace(velocity.y, idx - ivec3(0,1,0), pressure);\n        velocity.z = projectFace(velocity.z, idx - ivec3(0,0,1), pressure);\n    }\n    gl_FragColor = velocity;\n}\n"
+
+/***/ }),
+/* 40 */
+/***/ (function(module, exports) {
+
+	module.exports = "precision highp float;\n\nuniform sampler2D u_grid;\nuniform sampler2D u_types;\nuniform int u_texLength;\nuniform ivec3 u_count;\nuniform bool u_first;\nuniform bool u_extend;\nvarying vec2 f_uv;\n\nivec3 toXYZ(int idx, ivec3 count) {\n    int z = idx / (count.x * count.y);\n    int y = (idx - z * (count.x * count.y)) / count.x;\n    int x = idx - y * count.x - z * (count.x * count.y);\n\n    return ivec3(x,y,z);\n}\n\nint toFlat(ivec3 idx, ivec3 count) {\n    return idx.x + idx.y * count.x + idx.z * count.x * count.y;\n}\n\nivec3 UVtoXYZ(vec2 uv, int texLength, ivec3 count) {\n    ivec2 pIdx = ivec2(floor(float(texLength) * uv));\n    int idx = pIdx.x + pIdx.y * texLength;\n    return toXYZ(idx, count);\n}\n\nvec2 XYZtoUV(ivec3 idx, int texLength, ivec3 count) {\n    int i = toFlat(idx, count);\n    int v = i / texLength;\n    int u = i - v * texLength;\n    return (vec2(u, v) + 0.5) / float(texLength);\n}\n\nvec4 gridAt(sampler2D grid, ivec3 idx, ivec3 count, int texLength) {\n    vec2 uv = XYZtoUV(idx, texLength, count);\n    \n    return texture2D(grid, uv);\n}\n\nfloat gridComponentAt(sampler2D grid, ivec3 idx, ivec3 count, int texLength, int c) {\n    vec2 uv = XYZtoUV(idx, texLength, count);\n    \n    if (c == 0) return texture2D(grid, uv)[0];\n    if (c == 1) return texture2D(grid, uv)[1];\n    if (c == 2) return texture2D(grid, uv)[2];\n    if (c == 3) return texture2D(grid, uv)[3];\n    return 0.0;\n}\n\nbool checkIdx(ivec3 idx, ivec3 count) {\n    return all(greaterThanEqual(idx, ivec3(0,0,0))) && all(lessThan(idx, count));\n}\n\nivec3 clampIdx(ivec3 idx, ivec3 low, ivec3 high) {\n    return ivec3(clamp(vec3(idx), vec3(low), vec3(high)));\n}\n\nvec3 fractionalIndexOf(vec3 pos, vec3 min, float cellSize) {\n    return (pos - min) / cellSize;\n}\n\nivec3 indexOf(vec3 pos, vec3 min, float cellSize) {\n    return ivec3(floor(fractionalIndexOf(pos, min, cellSize)));\n}\n\nvec3 positionOf(ivec3 idx, vec3 min, float cellSize) {\n    return vec3(idx)*cellSize + min;\n}\n\n// Scatter and gather must clamp to the same staggered face lattice.\nvec3 faceIndex(vec3 pos, vec3 min, vec3 offset, ivec3 count, float cellSize) {\n    vec3 fIdx = fractionalIndexOf(pos, min, cellSize) + offset;\n    return clamp(fIdx, vec3(0.0), vec3(count - 1) - ceil(abs(offset)));\n}\n\nvec4 gridInterpolate(sampler2D grid, vec3 pos, vec3 min, vec3 offset, ivec3 count, int texLength, float cellSize) {\n    \n    vec3 fIdx = faceIndex(pos, min, offset, count, cellSize);\n    vec3 l = floor(fIdx);\n    vec3 U = ceil(fIdx);\n\n    vec4 lll = gridAt(grid, ivec3(l.x, l.y, l.z), count, texLength);\n    vec4 llU = gridAt(grid, ivec3(l.x, l.y, U.z), count, texLength);\n    vec4 lUl = gridAt(grid, ivec3(l.x, U.y, l.z), count, texLength);\n    vec4 lUU = gridAt(grid, ivec3(l.x, U.y, U.z), count, texLength);\n    vec4 Ull = gridAt(grid, ivec3(U.x, l.y, l.z), count, texLength);\n    vec4 UlU = gridAt(grid, ivec3(U.x, l.y, U.z), count, texLength);\n    vec4 UUl = gridAt(grid, ivec3(U.x, U.y, l.z), count, texLength);\n    vec4 UUU = gridAt(grid, ivec3(U.x, U.y, U.z), count, texLength);\n\n    vec4 k1 = l.z == U.z ? lll : (U.z - fIdx.z) * lll + (fIdx.z - l.z) * llU;\n    vec4 k2 = l.z == U.z ? lUl : (U.z - fIdx.z) * lUl + (fIdx.z - l.z) * lUU;\n    vec4 k3 = l.z == U.z ? Ull : (U.z - fIdx.z) * Ull + (fIdx.z - l.z) * UlU;\n    vec4 k4 = l.z == U.z ? UUl : (U.z - fIdx.z) * UUl + (fIdx.z - l.z) * UUU;\n\n    vec4 j1 = l.y == U.y ? k1 : (U.y - fIdx.y) * k1 + (fIdx.y - l.y) * k2;\n    vec4 j2 = l.y == U.y ? k3 : (U.y - fIdx.y) * k3 + (fIdx.y - l.y) * k4;\n\n    return l.x == U.x ? j1 : (U.x - fIdx.x) * j1 + (fIdx.x - l.x) * j2;\n}\n\nfloat gridComponentInterpolate(sampler2D grid, vec3 pos, vec3 min, vec3 offset, ivec3 count, int texLength, float cellSize, int c) {\n    \n    vec3 fIdx = faceIndex(pos, min, offset, count, cellSize);\n    vec3 l = floor(fIdx);\n    vec3 U = ceil(fIdx);\n\n    float lll = gridComponentAt(grid, ivec3(l.x, l.y, l.z), count, texLength, c);\n    float llU = gridComponentAt(grid, ivec3(l.x, l.y, U.z), count, texLength, c);\n    float lUl = gridComponentAt(grid, ivec3(l.x, U.y, l.z), count, texLength, c);\n    float lUU = gridComponentAt(grid, ivec3(l.x, U.y, U.z), count, texLength, c);\n    float Ull = gridComponentAt(grid, ivec3(U.x, l.y, l.z), count, texLength, c);\n    float UlU = gridComponentAt(grid, ivec3(U.x, l.y, U.z), count, texLength, c);\n    float UUl = gridComponentAt(grid, ivec3(U.x, U.y, l.z), count, texLength, c);\n    float UUU = gridComponentAt(grid, ivec3(U.x, U.y, U.z), count, texLength, c);\n\n    float k1 = l.z == U.z ? lll : (U.z - fIdx.z) * lll + (fIdx.z - l.z) * llU;\n    float k2 = l.z == U.z ? lUl : (U.z - fIdx.z) * lUl + (fIdx.z - l.z) * lUU;\n    float k3 = l.z == U.z ? Ull : (U.z - fIdx.z) * Ull + (fIdx.z - l.z) * UlU;\n    float k4 = l.z == U.z ? UUl : (U.z - fIdx.z) * UUl + (fIdx.z - l.z) * UUU;\n\n    float j1 = l.y == U.y ? k1 : (U.y - fIdx.y) * k1 + (fIdx.y - l.y) * k2;\n    float j2 = l.y == U.y ? k3 : (U.y - fIdx.y) * k3 + (fIdx.y - l.y) * k4;\n\n    return l.x == U.x ? j1 : (U.x - fIdx.x) * j1 + (fIdx.x - l.x) * j2;\n}\n\nbool fluid(ivec3 cell) {\n    return gridAt(u_types, cell, u_count, u_texLength).r == 1.0;\n}\n\n// At each texel the three lower faces can belong to different layers.\n// Pack their validity flags in the unused alpha channel between passes.\nvec3 knownFaces(ivec3 cell, float flags) {\n    if (!u_first) return mod(floor(flags / vec3(1.0, 2.0, 4.0)), 2.0);\n    if (fluid(cell)) return vec3(1.0);\n    return vec3(cell.x > 0 && fluid(cell - ivec3(1,0,0)),\n                cell.y > 0 && fluid(cell - ivec3(0,1,0)),\n                cell.z > 0 && fluid(cell - ivec3(0,0,1)));\n}\n\nvoid accumulate(ivec3 center, ivec3 offset, inout vec3 sum, inout vec3 weights) {\n    ivec3 cell = center + offset;\n    if (!checkIdx(cell, u_count - 1)) return;\n    vec4 v = gridAt(u_grid, cell, u_count, u_texLength);\n    vec3 known = knownFaces(cell, v.w);\n    // The single-layer transfer uses only neighbors transverse to each face.\n    if (!u_extend) known *= 1.0 - abs(vec3(offset));\n    sum += v.xyz * known;\n    weights += known;\n}\n\nvoid main() {\n    ivec3 cell = UVtoXYZ(f_uv, u_texLength, u_count);\n    vec4 v = texture2D(u_grid, f_uv);\n    if (!checkIdx(cell, u_count - 1)) {\n        gl_FragColor = v;\n        return;\n    }\n\n    vec3 known = knownFaces(cell, v.w);\n    // Preserve the normal component on a wall, including the original\n    // pre-projection velocity needed to compute the FLIP increment.\n    vec3 writable = (1.0 - known) * sign(vec3(cell));\n    if (any(greaterThan(writable, vec3(0.0)))) {\n        vec3 sum = vec3(0.0), weights = vec3(0.0);\n        accumulate(cell,  ivec3(1,0,0), sum, weights);\n        accumulate(cell, -ivec3(1,0,0), sum, weights);\n        accumulate(cell,  ivec3(0,1,0), sum, weights);\n        accumulate(cell, -ivec3(0,1,0), sum, weights);\n        accumulate(cell,  ivec3(0,0,1), sum, weights);\n        accumulate(cell, -ivec3(0,0,1), sum, weights);\n        vec3 fill = writable * sign(weights);\n        v.xyz = mix(v.xyz, sum / max(weights, vec3(1.0)), fill);\n        known += fill;\n    }\n    gl_FragColor = vec4(v.xyz, dot(known, vec3(1.0, 2.0, 4.0)));\n}\n"
+
+/***/ }),
+/* 41 */
+/***/ (function(module, exports) {
+
+	module.exports = "attribute float v_id;\nuniform sampler2D u_particles;\nuniform sampler2D u_gA;\nuniform sampler2D u_gOld;\nuniform float u_cellSize;\nuniform vec3 u_min;\nuniform vec3 u_max;\nuniform ivec3 u_count;\nuniform int u_particleTexLength;\nuniform int u_gridTexLength;\nuniform float u_t;\nuniform float u_smooth;\nuniform bool u_midpoint;\nvarying vec4 val;\n\nivec3 toXYZ(int idx, ivec3 count) {\n    int z = idx / (count.x * count.y);\n    int y = (idx - z * (count.x * count.y)) / count.x;\n    int x = idx - y * count.x - z * (count.x * count.y);\n\n    return ivec3(x,y,z);\n}\n\nint toFlat(ivec3 idx, ivec3 count) {\n    return idx.x + idx.y * count.x + idx.z * count.x * count.y;\n}\n\nivec3 UVtoXYZ(vec2 uv, int texLength, ivec3 count) {\n    ivec2 pIdx = ivec2(floor(float(texLength) * uv));\n    int idx = pIdx.x + pIdx.y * texLength;\n    return toXYZ(idx, count);\n}\n\nvec2 XYZtoUV(ivec3 idx, int texLength, ivec3 count) {\n    int i = toFlat(idx, count);\n    int v = i / texLength;\n    int u = i - v * texLength;\n    return (vec2(u, v) + 0.5) / float(texLength);\n}\n\nvec4 gridAt(sampler2D grid, ivec3 idx, ivec3 count, int texLength) {\n    vec2 uv = XYZtoUV(idx, texLength, count);\n    \n    return texture2D(grid, uv);\n}\n\nfloat gridComponentAt(sampler2D grid, ivec3 idx, ivec3 count, int texLength, int c) {\n    vec2 uv = XYZtoUV(idx, texLength, count);\n    \n    if (c == 0) return texture2D(grid, uv)[0];\n    if (c == 1) return texture2D(grid, uv)[1];\n    if (c == 2) return texture2D(grid, uv)[2];\n    if (c == 3) return texture2D(grid, uv)[3];\n    return 0.0;\n}\n\nbool checkIdx(ivec3 idx, ivec3 count) {\n    return all(greaterThanEqual(idx, ivec3(0,0,0))) && all(lessThan(idx, count));\n}\n\nivec3 clampIdx(ivec3 idx, ivec3 low, ivec3 high) {\n    return ivec3(clamp(vec3(idx), vec3(low), vec3(high)));\n}\n\nvec3 fractionalIndexOf(vec3 pos, vec3 min, float cellSize) {\n    return (pos - min) / cellSize;\n}\n\nivec3 indexOf(vec3 pos, vec3 min, float cellSize) {\n    return ivec3(floor(fractionalIndexOf(pos, min, cellSize)));\n}\n\nvec3 positionOf(ivec3 idx, vec3 min, float cellSize) {\n    return vec3(idx)*cellSize + min;\n}\n\n// Scatter and gather must clamp to the same staggered face lattice.\nvec3 faceIndex(vec3 pos, vec3 min, vec3 offset, ivec3 count, float cellSize) {\n    vec3 fIdx = fractionalIndexOf(pos, min, cellSize) + offset;\n    return clamp(fIdx, vec3(0.0), vec3(count - 1) - ceil(abs(offset)));\n}\n\nvec4 gridInterpolate(sampler2D grid, vec3 pos, vec3 min, vec3 offset, ivec3 count, int texLength, float cellSize) {\n    \n    vec3 fIdx = faceIndex(pos, min, offset, count, cellSize);\n    vec3 l = floor(fIdx);\n    vec3 U = ceil(fIdx);\n\n    vec4 lll = gridAt(grid, ivec3(l.x, l.y, l.z), count, texLength);\n    vec4 llU = gridAt(grid, ivec3(l.x, l.y, U.z), count, texLength);\n    vec4 lUl = gridAt(grid, ivec3(l.x, U.y, l.z), count, texLength);\n    vec4 lUU = gridAt(grid, ivec3(l.x, U.y, U.z), count, texLength);\n    vec4 Ull = gridAt(grid, ivec3(U.x, l.y, l.z), count, texLength);\n    vec4 UlU = gridAt(grid, ivec3(U.x, l.y, U.z), count, texLength);\n    vec4 UUl = gridAt(grid, ivec3(U.x, U.y, l.z), count, texLength);\n    vec4 UUU = gridAt(grid, ivec3(U.x, U.y, U.z), count, texLength);\n\n    vec4 k1 = l.z == U.z ? lll : (U.z - fIdx.z) * lll + (fIdx.z - l.z) * llU;\n    vec4 k2 = l.z == U.z ? lUl : (U.z - fIdx.z) * lUl + (fIdx.z - l.z) * lUU;\n    vec4 k3 = l.z == U.z ? Ull : (U.z - fIdx.z) * Ull + (fIdx.z - l.z) * UlU;\n    vec4 k4 = l.z == U.z ? UUl : (U.z - fIdx.z) * UUl + (fIdx.z - l.z) * UUU;\n\n    vec4 j1 = l.y == U.y ? k1 : (U.y - fIdx.y) * k1 + (fIdx.y - l.y) * k2;\n    vec4 j2 = l.y == U.y ? k3 : (U.y - fIdx.y) * k3 + (fIdx.y - l.y) * k4;\n\n    return l.x == U.x ? j1 : (U.x - fIdx.x) * j1 + (fIdx.x - l.x) * j2;\n}\n\nfloat gridComponentInterpolate(sampler2D grid, vec3 pos, vec3 min, vec3 offset, ivec3 count, int texLength, float cellSize, int c) {\n    \n    vec3 fIdx = faceIndex(pos, min, offset, count, cellSize);\n    vec3 l = floor(fIdx);\n    vec3 U = ceil(fIdx);\n\n    float lll = gridComponentAt(grid, ivec3(l.x, l.y, l.z), count, texLength, c);\n    float llU = gridComponentAt(grid, ivec3(l.x, l.y, U.z), count, texLength, c);\n    float lUl = gridComponentAt(grid, ivec3(l.x, U.y, l.z), count, texLength, c);\n    float lUU = gridComponentAt(grid, ivec3(l.x, U.y, U.z), count, texLength, c);\n    float Ull = gridComponentAt(grid, ivec3(U.x, l.y, l.z), count, texLength, c);\n    float UlU = gridComponentAt(grid, ivec3(U.x, l.y, U.z), count, texLength, c);\n    float UUl = gridComponentAt(grid, ivec3(U.x, U.y, l.z), count, texLength, c);\n    float UUU = gridComponentAt(grid, ivec3(U.x, U.y, U.z), count, texLength, c);\n\n    float k1 = l.z == U.z ? lll : (U.z - fIdx.z) * lll + (fIdx.z - l.z) * llU;\n    float k2 = l.z == U.z ? lUl : (U.z - fIdx.z) * lUl + (fIdx.z - l.z) * lUU;\n    float k3 = l.z == U.z ? Ull : (U.z - fIdx.z) * Ull + (fIdx.z - l.z) * UlU;\n    float k4 = l.z == U.z ? UUl : (U.z - fIdx.z) * UUl + (fIdx.z - l.z) * UUU;\n\n    float j1 = l.y == U.y ? k1 : (U.y - fIdx.y) * k1 + (fIdx.y - l.y) * k2;\n    float j2 = l.y == U.y ? k3 : (U.y - fIdx.y) * k3 + (fIdx.y - l.y) * k4;\n\n    return l.x == U.x ? j1 : (U.x - fIdx.x) * j1 + (fIdx.x - l.x) * j2;\n}\n\nvec3 velocityAt(sampler2D grid, vec3 pos) {\n    return vec3(\n        gridComponentInterpolate(grid, pos, u_min, -vec3(0,0.5,0.5), u_count, u_gridTexLength, u_cellSize, 0),\n        gridComponentInterpolate(grid, pos, u_min, -vec3(0.5,0,0.5), u_count, u_gridTexLength, u_cellSize, 1),\n        gridComponentInterpolate(grid, pos, u_min, -vec3(0.5,0.5,0), u_count, u_gridTexLength, u_cellSize, 2)\n    );\n}\n\nvoid main() {\n    int id = int(v_id);\n    int pixel = 2 * (id / 2);\n    int row = pixel / u_particleTexLength;\n    vec2 uv = (vec2(pixel - row * u_particleTexLength, row) + 0.5) / float(u_particleTexLength);\n    vec4 pos = texture2D(u_particles, uv);\n    vec3 current = velocityAt(u_gA, pos.xyz);\n\n    if (id == pixel && u_midpoint) {\n        // Follow the projected velocity field with a midpoint (RK2) step.\n        vec3 mid = clamp(pos.xyz + 0.5 * u_t * current, u_min, u_max);\n        val = vec4(clamp(pos.xyz + u_t * velocityAt(u_gA, mid), u_min, u_max), pos.w);\n    } else {\n        // The FLIP increment is sampled at the original particle position.\n        vec2 velUV = uv + vec2(1.0 / float(u_particleTexLength), 0.0);\n        vec4 vel = texture2D(u_particles, velUV);\n        vec3 flip = vel.xyz + (current - velocityAt(u_gOld, pos.xyz));\n        vec3 next = (1.0 - u_smooth) * flip + u_smooth * current;\n        if (id == pixel) {\n            val = vec4(clamp(pos.xyz + u_t * next, u_min, u_max), pos.w);\n        } else {\n            uv = velUV;\n            val = vec4(next, vel.w);\n        }\n    }\n    gl_Position = vec4(uv * 2.0 - 1.0, 0.0, 1.0);\n    gl_PointSize = 1.0;\n}\n"
+
+/***/ }),
 /* 42 */
-/***/ function(module, exports) {
+/***/ (function(module, exports) {
 
-	module.exports = "\nprecision highp float;\n\nuniform ivec3 u_count;\nuniform sampler2D u_types;\nuniform sampler2D u_A;\nuniform int u_texLength;\nuniform float u_scale;\nvarying vec4 val;\n\nvarying vec2 f_uv;\n\nivec3 toXYZ(int idx, ivec3 count) {\n    int z = idx / (count.x * count.y);\n    int y = (idx - z * (count.x * count.y)) / count.x;\n    int x = idx - y * count.x - z * (count.x * count.y);\n\n    return ivec3(x,y,z);\n}\n\nint toFlat(ivec3 idx, ivec3 count) {\n    return idx.x + idx.y * count.x + idx.z * count.x * count.y;\n}\n\nivec3 UVtoXYZ(vec2 uv, int texLength, ivec3 count) {\n    ivec2 pIdx = ivec2(floor(float(texLength) * uv));\n    int idx = pIdx.x + pIdx.y * texLength;\n    return toXYZ(idx, count);\n}\n\nvec2 XYZtoUV(ivec3 idx, int texLength, ivec3 count) {\n    int i = toFlat(idx, count);\n    int v = i / texLength;\n    int u = i - v * texLength;\n    return (vec2(u, v) + 0.01) / float(texLength);\n}\n\nvec4 gridAt(sampler2D grid, ivec3 idx, ivec3 count, int texLength) {\n    vec2 uv = XYZtoUV(idx, texLength, count);\n    \n    return texture2D(grid, uv);\n}\n\nfloat gridComponentAt(sampler2D grid, ivec3 idx, ivec3 count, int texLength, int c) {\n    vec2 uv = XYZtoUV(idx, texLength, count);\n    \n    if (c == 0) return texture2D(grid, uv)[0];\n    if (c == 1) return texture2D(grid, uv)[1];\n    if (c == 2) return texture2D(grid, uv)[2];\n    if (c == 3) return texture2D(grid, uv)[3];\n    return 0.0;\n}\n\nbool checkIdx(ivec3 idx, ivec3 count) {\n    return all(greaterThanEqual(idx, ivec3(0,0,0))) && all(lessThan(idx, count));\n}\n\nivec3 clampIdx(ivec3 idx, ivec3 low, ivec3 high) {\n    return ivec3(clamp(vec3(idx), vec3(low), vec3(high)));\n}\n\nvec3 fractionalIndexOf(vec3 pos, vec3 min, float cellSize) {\n    return (pos - min) / cellSize;\n}\n\nivec3 indexOf(vec3 pos, vec3 min, float cellSize) {\n    return ivec3(floor(fractionalIndexOf(pos, min, cellSize)));\n}\n\nvec3 positionOf(ivec3 idx, vec3 min, float cellSize) {\n    return vec3(idx)*cellSize + min;\n}\n\nvec4 gridInterpolate(sampler2D grid, vec3 pos, vec3 min, vec3 offset, ivec3 count, int texLength, float cellSize) {\n    \n    vec3 fIdx = fractionalIndexOf(pos, min, cellSize) + offset;\n    fIdx = clamp(fIdx, vec3(0,0,0), fIdx);\n    vec3 l = clamp(floor(fIdx), vec3(0,0,0), vec3(count - 1));\n    vec3 U = clamp(ceil(fIdx), vec3(0,0,0), vec3(count - 1));\n\n    vec4 lll = gridAt(grid, ivec3(l.x, l.y, l.z), count, texLength);\n    vec4 llU = gridAt(grid, ivec3(l.x, l.y, U.z), count, texLength);\n    vec4 lUl = gridAt(grid, ivec3(l.x, U.y, l.z), count, texLength);\n    vec4 lUU = gridAt(grid, ivec3(l.x, U.y, U.z), count, texLength);\n    vec4 Ull = gridAt(grid, ivec3(U.x, l.y, l.z), count, texLength);\n    vec4 UlU = gridAt(grid, ivec3(U.x, l.y, U.z), count, texLength);\n    vec4 UUl = gridAt(grid, ivec3(U.x, U.y, l.z), count, texLength);\n    vec4 UUU = gridAt(grid, ivec3(U.x, U.y, U.z), count, texLength);\n\n    vec4 k1 = l.z == U.z ? lll : (U.z - fIdx.z) * lll + (fIdx.z - l.z) * llU;\n    vec4 k2 = l.z == U.z ? lUl : (U.z - fIdx.z) * lUl + (fIdx.z - l.z) * lUU;\n    vec4 k3 = l.z == U.z ? Ull : (U.z - fIdx.z) * Ull + (fIdx.z - l.z) * UlU;\n    vec4 k4 = l.z == U.z ? UUl : (U.z - fIdx.z) * UUl + (fIdx.z - l.z) * UUU;\n\n    vec4 j1 = l.y == U.y ? k1 : (U.y - fIdx.y) * k1 + (fIdx.y - l.y) * k2;\n    vec4 j2 = l.y == U.y ? k3 : (U.y - fIdx.y) * k3 + (fIdx.y - l.y) * k4;\n\n    return l.x == U.x ? j1 : (U.x - fIdx.x) * j1 + (fIdx.x - l.x) * j2;\n}\n\nfloat gridComponentInterpolate(sampler2D grid, vec3 pos, vec3 min, vec3 offset, ivec3 count, int texLength, float cellSize, int c) {\n    \n    vec3 fIdx = fractionalIndexOf(pos, min, cellSize) + offset;\n    fIdx = clamp(fIdx, vec3(0,0,0), fIdx);\n    vec3 l = clamp(floor(fIdx), vec3(0,0,0), vec3(count - 1));\n    vec3 U = clamp(ceil(fIdx), vec3(0,0,0), vec3(count - 1));\n\n    float lll = gridComponentAt(grid, ivec3(l.x, l.y, l.z), count, texLength, c);\n    float llU = gridComponentAt(grid, ivec3(l.x, l.y, U.z), count, texLength, c);\n    float lUl = gridComponentAt(grid, ivec3(l.x, U.y, l.z), count, texLength, c);\n    float lUU = gridComponentAt(grid, ivec3(l.x, U.y, U.z), count, texLength, c);\n    float Ull = gridComponentAt(grid, ivec3(U.x, l.y, l.z), count, texLength, c);\n    float UlU = gridComponentAt(grid, ivec3(U.x, l.y, U.z), count, texLength, c);\n    float UUl = gridComponentAt(grid, ivec3(U.x, U.y, l.z), count, texLength, c);\n    float UUU = gridComponentAt(grid, ivec3(U.x, U.y, U.z), count, texLength, c);\n\n    float k1 = l.z == U.z ? lll : (U.z - fIdx.z) * lll + (fIdx.z - l.z) * llU;\n    float k2 = l.z == U.z ? lUl : (U.z - fIdx.z) * lUl + (fIdx.z - l.z) * lUU;\n    float k3 = l.z == U.z ? Ull : (U.z - fIdx.z) * Ull + (fIdx.z - l.z) * UlU;\n    float k4 = l.z == U.z ? UUl : (U.z - fIdx.z) * UUl + (fIdx.z - l.z) * UUU;\n\n    float j1 = l.y == U.y ? k1 : (U.y - fIdx.y) * k1 + (fIdx.y - l.y) * k2;\n    float j2 = l.y == U.y ? k3 : (U.y - fIdx.y) * k3 + (fIdx.y - l.y) * k4;\n\n    return l.x == U.x ? j1 : (U.x - fIdx.x) * j1 + (fIdx.x - l.x) * j2;\n}\n\nvoid main() {\n  // keep = 1.0;\n\n  // int id = int(v_id);\n\n  ivec3 idx = UVtoXYZ(f_uv, u_texLength, u_count);\n  // ivec3 idx = toXYZ(id / 6, u_count);\n  \n  // if (!(gridAt(u_types, idx, u_count, u_texLength)[0] == 1.0 || gridAt(u_types, idx, u_count, u_texLength)[0] == 3.0)) {\n  //   discard;\n  // }\n\n  if (!checkIdx(idx, u_count - 1)) discard;\n\n  // if (idx.x >= u_count.x - 1 || \n  //     idx.y >= u_count.y - 1 || \n  //     idx.z >= u_count.z - 1) {\n  //       discard;\n  //     }\n\n  ivec3 mIi = idx - ivec3(1,0,0);\n  ivec3 mJi = idx - ivec3(0,1,0);\n  ivec3 mKi = idx - ivec3(0,0,1);\n  ivec3 pIi = idx + ivec3(1,0,0);\n  ivec3 pJi = idx + ivec3(0,1,0);\n  ivec3 pKi = idx + ivec3(0,0,1);\n\n  vec2 mI = XYZtoUV(mIi, u_texLength, u_count);\n  vec2 mJ = XYZtoUV(mJi, u_texLength, u_count);\n  vec2 mK = XYZtoUV(mKi, u_texLength, u_count);\n  vec2 pI = XYZtoUV(pIi, u_texLength, u_count);\n  vec2 pJ = XYZtoUV(pJi, u_texLength, u_count);\n  vec2 pK = XYZtoUV(pKi, u_texLength, u_count);\n\n  float mIt = texture2D(u_types, mI)[0];\n  float mJt = texture2D(u_types, mJ)[0];\n  float mKt = texture2D(u_types, mK)[0];\n  float pIt = texture2D(u_types, pI)[0];\n  float pJt = texture2D(u_types, pJ)[0];\n  float pKt = texture2D(u_types, pK)[0];\n\n  float div = 0.0;\n  \n  if (gridAt(u_types, idx, u_count, u_texLength)[0] == 1.0) {\n    div -= u_scale * (\n      texture2D(u_A, pI)[0] - texture2D(u_A, f_uv)[0] +\n      texture2D(u_A, pJ)[1] - texture2D(u_A, f_uv)[1] +\n      texture2D(u_A, pK)[2] - texture2D(u_A, f_uv)[2]\n    );\n  }\n\n  if (idx.x <= 0 || (checkIdx(mIi, u_count - 1) && mIt == 2.0)) {\n    div -= u_scale * texture2D(u_A, f_uv)[0];\n  }\n  if (idx.x >= u_count.x - 2 || (checkIdx(pIi, u_count - 1) && pIt == 2.0)) {\n    div += u_scale * texture2D(u_A, pI)[0];\n  }\n  if (idx.y <= 0 || (checkIdx(mJi, u_count - 1) && mJt == 2.0)) {\n    div -= u_scale * texture2D(u_A, f_uv)[1];\n  }\n  if (idx.y >= u_count.y - 2 || (checkIdx(pJi, u_count - 1) && pJt == 2.0)) {\n    div += u_scale * texture2D(u_A, pJ)[1];\n  }\n  if (idx.z <= 0 || (checkIdx(mKi, u_count - 1) && mKt == 2.0)) {\n    div -= u_scale * texture2D(u_A, f_uv)[2];\n  }\n  if (idx.z >= u_count.z - 2 || (checkIdx(pKi, u_count - 1) && pKt == 2.0)) {\n    div += u_scale * texture2D(u_A, pK)[2];\n  }\n\n                  //  p   r   z  s <-- initial search dir is residual\n  gl_FragColor = vec4(0, div, 0, div);\n  \n  // if (idx.x >= u_count.x - 1 || \n  //     idx.y >= u_count.y - 1 || \n  //     idx.z >= u_count.z - 1) {\n  //       keep = 0.0;\n  //       return;\n  //     }\n\n  // int offsetID = id - (id / 6) * 6;\n\n  // ivec3 offset;\n  // if (offsetID == 0) {\n  //   offset = ivec3(-1,0,0);\n  // } else if (offsetID == 1) {\n  //   offset = ivec3(1,0,0);\n  // } else if (offsetID == 2) {\n  //   offset = ivec3(0,-1,0);\n  // } else if (offsetID == 3) {\n  //   offset = ivec3(0,1,0);\n  // } else if (offsetID == 4) {\n  //   offset = ivec3(0,0,-1);\n  // } else if (offsetID == 5) {\n  //   offset = ivec3(0,0,1);\n  // }\n\n  // if (gridAt(u_types, idx + offset, u_count, u_texLength)[0] == 2.0) {\n\n  // }\n}"
+	module.exports = "\nprecision highp float;\n\nvarying vec4 val;\n\nvoid main() {\n    gl_FragColor = val;\n}"
 
-/***/ },
+/***/ }),
 /* 43 */
-/***/ function(module, exports) {
+/***/ (function(module, exports, __webpack_require__) {
 
-	module.exports = "\nprecision highp float;\n\nuniform sampler2D u_A;\nuniform sampler2D u_Pre;\nuniform sampler2D u_types;\nuniform int u_texLength;\nuniform int u_iter;\nuniform ivec3 u_count;\n\nvarying vec2 f_uv;\n\nivec3 toXYZ(int idx, ivec3 count) {\n    int z = idx / (count.x * count.y);\n    int y = (idx - z * (count.x * count.y)) / count.x;\n    int x = idx - y * count.x - z * (count.x * count.y);\n\n    return ivec3(x,y,z);\n}\n\nint toFlat(ivec3 idx, ivec3 count) {\n    return idx.x + idx.y * count.x + idx.z * count.x * count.y;\n}\n\nivec3 UVtoXYZ(vec2 uv, int texLength, ivec3 count) {\n    ivec2 pIdx = ivec2(floor(float(texLength) * uv));\n    int idx = pIdx.x + pIdx.y * texLength;\n    return toXYZ(idx, count);\n}\n\nvec2 XYZtoUV(ivec3 idx, int texLength, ivec3 count) {\n    int i = toFlat(idx, count);\n    int v = i / texLength;\n    int u = i - v * texLength;\n    return (vec2(u, v) + 0.01) / float(texLength);\n}\n\nvec4 gridAt(sampler2D grid, ivec3 idx, ivec3 count, int texLength) {\n    vec2 uv = XYZtoUV(idx, texLength, count);\n    \n    return texture2D(grid, uv);\n}\n\nfloat gridComponentAt(sampler2D grid, ivec3 idx, ivec3 count, int texLength, int c) {\n    vec2 uv = XYZtoUV(idx, texLength, count);\n    \n    if (c == 0) return texture2D(grid, uv)[0];\n    if (c == 1) return texture2D(grid, uv)[1];\n    if (c == 2) return texture2D(grid, uv)[2];\n    if (c == 3) return texture2D(grid, uv)[3];\n    return 0.0;\n}\n\nbool checkIdx(ivec3 idx, ivec3 count) {\n    return all(greaterThanEqual(idx, ivec3(0,0,0))) && all(lessThan(idx, count));\n}\n\nivec3 clampIdx(ivec3 idx, ivec3 low, ivec3 high) {\n    return ivec3(clamp(vec3(idx), vec3(low), vec3(high)));\n}\n\nvec3 fractionalIndexOf(vec3 pos, vec3 min, float cellSize) {\n    return (pos - min) / cellSize;\n}\n\nivec3 indexOf(vec3 pos, vec3 min, float cellSize) {\n    return ivec3(floor(fractionalIndexOf(pos, min, cellSize)));\n}\n\nvec3 positionOf(ivec3 idx, vec3 min, float cellSize) {\n    return vec3(idx)*cellSize + min;\n}\n\nvec4 gridInterpolate(sampler2D grid, vec3 pos, vec3 min, vec3 offset, ivec3 count, int texLength, float cellSize) {\n    \n    vec3 fIdx = fractionalIndexOf(pos, min, cellSize) + offset;\n    fIdx = clamp(fIdx, vec3(0,0,0), fIdx);\n    vec3 l = clamp(floor(fIdx), vec3(0,0,0), vec3(count - 1));\n    vec3 U = clamp(ceil(fIdx), vec3(0,0,0), vec3(count - 1));\n\n    vec4 lll = gridAt(grid, ivec3(l.x, l.y, l.z), count, texLength);\n    vec4 llU = gridAt(grid, ivec3(l.x, l.y, U.z), count, texLength);\n    vec4 lUl = gridAt(grid, ivec3(l.x, U.y, l.z), count, texLength);\n    vec4 lUU = gridAt(grid, ivec3(l.x, U.y, U.z), count, texLength);\n    vec4 Ull = gridAt(grid, ivec3(U.x, l.y, l.z), count, texLength);\n    vec4 UlU = gridAt(grid, ivec3(U.x, l.y, U.z), count, texLength);\n    vec4 UUl = gridAt(grid, ivec3(U.x, U.y, l.z), count, texLength);\n    vec4 UUU = gridAt(grid, ivec3(U.x, U.y, U.z), count, texLength);\n\n    vec4 k1 = l.z == U.z ? lll : (U.z - fIdx.z) * lll + (fIdx.z - l.z) * llU;\n    vec4 k2 = l.z == U.z ? lUl : (U.z - fIdx.z) * lUl + (fIdx.z - l.z) * lUU;\n    vec4 k3 = l.z == U.z ? Ull : (U.z - fIdx.z) * Ull + (fIdx.z - l.z) * UlU;\n    vec4 k4 = l.z == U.z ? UUl : (U.z - fIdx.z) * UUl + (fIdx.z - l.z) * UUU;\n\n    vec4 j1 = l.y == U.y ? k1 : (U.y - fIdx.y) * k1 + (fIdx.y - l.y) * k2;\n    vec4 j2 = l.y == U.y ? k3 : (U.y - fIdx.y) * k3 + (fIdx.y - l.y) * k4;\n\n    return l.x == U.x ? j1 : (U.x - fIdx.x) * j1 + (fIdx.x - l.x) * j2;\n}\n\nfloat gridComponentInterpolate(sampler2D grid, vec3 pos, vec3 min, vec3 offset, ivec3 count, int texLength, float cellSize, int c) {\n    \n    vec3 fIdx = fractionalIndexOf(pos, min, cellSize) + offset;\n    fIdx = clamp(fIdx, vec3(0,0,0), fIdx);\n    vec3 l = clamp(floor(fIdx), vec3(0,0,0), vec3(count - 1));\n    vec3 U = clamp(ceil(fIdx), vec3(0,0,0), vec3(count - 1));\n\n    float lll = gridComponentAt(grid, ivec3(l.x, l.y, l.z), count, texLength, c);\n    float llU = gridComponentAt(grid, ivec3(l.x, l.y, U.z), count, texLength, c);\n    float lUl = gridComponentAt(grid, ivec3(l.x, U.y, l.z), count, texLength, c);\n    float lUU = gridComponentAt(grid, ivec3(l.x, U.y, U.z), count, texLength, c);\n    float Ull = gridComponentAt(grid, ivec3(U.x, l.y, l.z), count, texLength, c);\n    float UlU = gridComponentAt(grid, ivec3(U.x, l.y, U.z), count, texLength, c);\n    float UUl = gridComponentAt(grid, ivec3(U.x, U.y, l.z), count, texLength, c);\n    float UUU = gridComponentAt(grid, ivec3(U.x, U.y, U.z), count, texLength, c);\n\n    float k1 = l.z == U.z ? lll : (U.z - fIdx.z) * lll + (fIdx.z - l.z) * llU;\n    float k2 = l.z == U.z ? lUl : (U.z - fIdx.z) * lUl + (fIdx.z - l.z) * lUU;\n    float k3 = l.z == U.z ? Ull : (U.z - fIdx.z) * Ull + (fIdx.z - l.z) * UlU;\n    float k4 = l.z == U.z ? UUl : (U.z - fIdx.z) * UUl + (fIdx.z - l.z) * UUU;\n\n    float j1 = l.y == U.y ? k1 : (U.y - fIdx.y) * k1 + (fIdx.y - l.y) * k2;\n    float j2 = l.y == U.y ? k3 : (U.y - fIdx.y) * k3 + (fIdx.y - l.y) * k4;\n\n    return l.x == U.x ? j1 : (U.x - fIdx.x) * j1 + (fIdx.x - l.x) * j2;\n}\n\nfloat ADIAG(ivec3 idx, ivec3 count, int texLength, sampler2D types) {\n  if (!checkIdx(idx, count - 1)) return 0.0;\n  vec2 uv = XYZtoUV(idx, texLength, count);\n\n  ivec3 mIi = idx - ivec3(1,0,0);\n  ivec3 mJi = idx - ivec3(0,1,0);\n  ivec3 mKi = idx - ivec3(0,0,1);\n  ivec3 pIi = idx + ivec3(1,0,0);\n  ivec3 pJi = idx + ivec3(0,1,0);\n  ivec3 pKi = idx + ivec3(0,0,1);\n\n  vec2 mI = XYZtoUV(mIi, texLength, count);\n  vec2 mJ = XYZtoUV(mJi, texLength, count);\n  vec2 mK = XYZtoUV(mKi, texLength, count);\n  vec2 pI = XYZtoUV(pIi, texLength, count);\n  vec2 pJ = XYZtoUV(pJi, texLength, count);\n  vec2 pK = XYZtoUV(pKi, texLength, count);\n\n\n  float diag = 6.0;\n\n  if (texture2D(types, uv)[0] != 1.0) {\n    return diag;\n    // return 0.0;\n  }\n\n  if (!checkIdx(mIi, count - 1) || texture2D(types, mI)[0] == 2.0) diag--;\n  if (!checkIdx(mJi, count - 1) || texture2D(types, mJ)[0] == 2.0) diag--;\n  if (!checkIdx(mKi, count - 1) || texture2D(types, mK)[0] == 2.0) diag--;\n  if (!checkIdx(pIi, count - 1) || texture2D(types, pI)[0] == 2.0) diag--;\n  if (!checkIdx(pJi, count - 1) || texture2D(types, pJ)[0] == 2.0) diag--;\n  if (!checkIdx(pKi, count - 1) || texture2D(types, pK)[0] == 2.0) diag--;\n\n  return diag;\n}\n\nfloat AMAT(ivec3 idx1, ivec3 idx2, ivec3 count, int texLength, sampler2D types) {\n  vec2 uv1 = XYZtoUV(idx1, texLength, count);\n  vec2 uv2 = XYZtoUV(idx2, texLength, count);\n\n  if (!checkIdx(idx1, count - 1) || texture2D(types, uv1)[0] != 1.0) return 0.0;\n  if (!checkIdx(idx2, count - 1) || texture2D(types, uv2)[0] != 1.0) return 0.0;\n\n  return -1.0;\n}\n\n#define GET(grid, uv, c) (uv.x < 0.0 ? 0.0 : texture2D(grid, uv)[c])\n#define Aplusi(uv) GET(u_A, uv, 0)\n#define Aplusj(uv) GET(u_A, uv, 1)\n#define Aplusk(uv) GET(u_A, uv, 2)\n#define Adiag(uv) GET(u_A, uv, 3)\n#define precon(uv) GET(u_Pre, uv, 0)\n\nvoid main() {\n    if (texture2D(u_types, f_uv)[0] != 1.0) discard;\n    ivec3 idx = UVtoXYZ(f_uv, u_texLength, u_count);\n    if (idx.x > u_iter || idx.y > u_iter || idx.z > u_iter) discard;\n    if (!checkIdx(idx, u_count - 1)) discard;\n\n    vec2 mI = XYZtoUV(idx - ivec3(1,0,0), u_texLength, u_count);\n    vec2 mJ = XYZtoUV(idx - ivec3(0,1,0), u_texLength, u_count);\n    vec2 mK = XYZtoUV(idx - ivec3(0,0,1), u_texLength, u_count);\n    if (!checkIdx(idx - ivec3(1,0,0), u_count-1)) mI[0] = -1.0;\n    if (!checkIdx(idx - ivec3(0,1,0), u_count-1)) mJ[0] = -1.0;\n    if (!checkIdx(idx - ivec3(0,0,1), u_count-1)) mK[0] = -1.0; \n\n    float diag = Adiag(f_uv);\n    // float diag = ADIAG(idx, u_count, u_texLength, u_types);\n    // if (diag <= 0.0) discard;\n    float e = diag\n                  - pow(Aplusi(mI) * precon(mI), 2.0)\n                  - pow(Aplusj(mJ) * precon(mJ), 2.0)\n                  - pow(Aplusk(mK) * precon(mK), 2.0)\n                  // - pow(AMAT(idx, idx - ivec3(1,0,0), u_count, u_texLength, u_types) * precon(mI), 2.0)\n                  // - pow(AMAT(idx, idx - ivec3(0,1,0), u_count, u_texLength, u_types) * precon(mJ), 2.0)\n                  // - pow(AMAT(idx, idx - ivec3(0,0,1), u_count, u_texLength, u_types) * precon(mK), 2.0)\n\n                  // - 0.97 * (\n                  //   Aplusi(mI) * (\n                  //     Aplusj(mI) + Aplusk(mI)\n                  //   ) * pow(precon(mI), 2.0) +\n\n                  //   Aplusj(mJ) * (\n                  //     Aplusi(mJ) + Aplusk(mJ)\n                  //   ) * pow(precon(mJ), 2.0) +\n\n                  //   Aplusk(mK) * (\n                  //     Aplusi(mK) + Aplusj(mK)\n                  //   ) * pow(precon(mK), 2.0)\n                  // )\n                  ;\n  if (e < 0.25 * diag) {\n    e = diag;\n  }\n  e = 1.0 / sqrt(e);\n  gl_FragColor = vec4(e, e, e, 1.0);\n}"
+	module.exports = __webpack_require__(44)
+	module.exports.color = __webpack_require__(45)
 
-/***/ },
+/***/ }),
 /* 44 */
-/***/ function(module, exports) {
-
-	module.exports = "\nprecision highp float;\n\nuniform sampler2D u_pcg;\nuniform sampler2D u_A;\nuniform sampler2D u_types;\nuniform int u_step;\nuniform int u_texLength;\nuniform ivec3 u_count;\nuniform bool u_setS;\n\nvarying vec2 f_uv;\n\nivec3 toXYZ(int idx, ivec3 count) {\n    int z = idx / (count.x * count.y);\n    int y = (idx - z * (count.x * count.y)) / count.x;\n    int x = idx - y * count.x - z * (count.x * count.y);\n\n    return ivec3(x,y,z);\n}\n\nint toFlat(ivec3 idx, ivec3 count) {\n    return idx.x + idx.y * count.x + idx.z * count.x * count.y;\n}\n\nivec3 UVtoXYZ(vec2 uv, int texLength, ivec3 count) {\n    ivec2 pIdx = ivec2(floor(float(texLength) * uv));\n    int idx = pIdx.x + pIdx.y * texLength;\n    return toXYZ(idx, count);\n}\n\nvec2 XYZtoUV(ivec3 idx, int texLength, ivec3 count) {\n    int i = toFlat(idx, count);\n    int v = i / texLength;\n    int u = i - v * texLength;\n    return (vec2(u, v) + 0.01) / float(texLength);\n}\n\nvec4 gridAt(sampler2D grid, ivec3 idx, ivec3 count, int texLength) {\n    vec2 uv = XYZtoUV(idx, texLength, count);\n    \n    return texture2D(grid, uv);\n}\n\nfloat gridComponentAt(sampler2D grid, ivec3 idx, ivec3 count, int texLength, int c) {\n    vec2 uv = XYZtoUV(idx, texLength, count);\n    \n    if (c == 0) return texture2D(grid, uv)[0];\n    if (c == 1) return texture2D(grid, uv)[1];\n    if (c == 2) return texture2D(grid, uv)[2];\n    if (c == 3) return texture2D(grid, uv)[3];\n    return 0.0;\n}\n\nbool checkIdx(ivec3 idx, ivec3 count) {\n    return all(greaterThanEqual(idx, ivec3(0,0,0))) && all(lessThan(idx, count));\n}\n\nivec3 clampIdx(ivec3 idx, ivec3 low, ivec3 high) {\n    return ivec3(clamp(vec3(idx), vec3(low), vec3(high)));\n}\n\nvec3 fractionalIndexOf(vec3 pos, vec3 min, float cellSize) {\n    return (pos - min) / cellSize;\n}\n\nivec3 indexOf(vec3 pos, vec3 min, float cellSize) {\n    return ivec3(floor(fractionalIndexOf(pos, min, cellSize)));\n}\n\nvec3 positionOf(ivec3 idx, vec3 min, float cellSize) {\n    return vec3(idx)*cellSize + min;\n}\n\nvec4 gridInterpolate(sampler2D grid, vec3 pos, vec3 min, vec3 offset, ivec3 count, int texLength, float cellSize) {\n    \n    vec3 fIdx = fractionalIndexOf(pos, min, cellSize) + offset;\n    fIdx = clamp(fIdx, vec3(0,0,0), fIdx);\n    vec3 l = clamp(floor(fIdx), vec3(0,0,0), vec3(count - 1));\n    vec3 U = clamp(ceil(fIdx), vec3(0,0,0), vec3(count - 1));\n\n    vec4 lll = gridAt(grid, ivec3(l.x, l.y, l.z), count, texLength);\n    vec4 llU = gridAt(grid, ivec3(l.x, l.y, U.z), count, texLength);\n    vec4 lUl = gridAt(grid, ivec3(l.x, U.y, l.z), count, texLength);\n    vec4 lUU = gridAt(grid, ivec3(l.x, U.y, U.z), count, texLength);\n    vec4 Ull = gridAt(grid, ivec3(U.x, l.y, l.z), count, texLength);\n    vec4 UlU = gridAt(grid, ivec3(U.x, l.y, U.z), count, texLength);\n    vec4 UUl = gridAt(grid, ivec3(U.x, U.y, l.z), count, texLength);\n    vec4 UUU = gridAt(grid, ivec3(U.x, U.y, U.z), count, texLength);\n\n    vec4 k1 = l.z == U.z ? lll : (U.z - fIdx.z) * lll + (fIdx.z - l.z) * llU;\n    vec4 k2 = l.z == U.z ? lUl : (U.z - fIdx.z) * lUl + (fIdx.z - l.z) * lUU;\n    vec4 k3 = l.z == U.z ? Ull : (U.z - fIdx.z) * Ull + (fIdx.z - l.z) * UlU;\n    vec4 k4 = l.z == U.z ? UUl : (U.z - fIdx.z) * UUl + (fIdx.z - l.z) * UUU;\n\n    vec4 j1 = l.y == U.y ? k1 : (U.y - fIdx.y) * k1 + (fIdx.y - l.y) * k2;\n    vec4 j2 = l.y == U.y ? k3 : (U.y - fIdx.y) * k3 + (fIdx.y - l.y) * k4;\n\n    return l.x == U.x ? j1 : (U.x - fIdx.x) * j1 + (fIdx.x - l.x) * j2;\n}\n\nfloat gridComponentInterpolate(sampler2D grid, vec3 pos, vec3 min, vec3 offset, ivec3 count, int texLength, float cellSize, int c) {\n    \n    vec3 fIdx = fractionalIndexOf(pos, min, cellSize) + offset;\n    fIdx = clamp(fIdx, vec3(0,0,0), fIdx);\n    vec3 l = clamp(floor(fIdx), vec3(0,0,0), vec3(count - 1));\n    vec3 U = clamp(ceil(fIdx), vec3(0,0,0), vec3(count - 1));\n\n    float lll = gridComponentAt(grid, ivec3(l.x, l.y, l.z), count, texLength, c);\n    float llU = gridComponentAt(grid, ivec3(l.x, l.y, U.z), count, texLength, c);\n    float lUl = gridComponentAt(grid, ivec3(l.x, U.y, l.z), count, texLength, c);\n    float lUU = gridComponentAt(grid, ivec3(l.x, U.y, U.z), count, texLength, c);\n    float Ull = gridComponentAt(grid, ivec3(U.x, l.y, l.z), count, texLength, c);\n    float UlU = gridComponentAt(grid, ivec3(U.x, l.y, U.z), count, texLength, c);\n    float UUl = gridComponentAt(grid, ivec3(U.x, U.y, l.z), count, texLength, c);\n    float UUU = gridComponentAt(grid, ivec3(U.x, U.y, U.z), count, texLength, c);\n\n    float k1 = l.z == U.z ? lll : (U.z - fIdx.z) * lll + (fIdx.z - l.z) * llU;\n    float k2 = l.z == U.z ? lUl : (U.z - fIdx.z) * lUl + (fIdx.z - l.z) * lUU;\n    float k3 = l.z == U.z ? Ull : (U.z - fIdx.z) * Ull + (fIdx.z - l.z) * UlU;\n    float k4 = l.z == U.z ? UUl : (U.z - fIdx.z) * UUl + (fIdx.z - l.z) * UUU;\n\n    float j1 = l.y == U.y ? k1 : (U.y - fIdx.y) * k1 + (fIdx.y - l.y) * k2;\n    float j2 = l.y == U.y ? k3 : (U.y - fIdx.y) * k3 + (fIdx.y - l.y) * k4;\n\n    return l.x == U.x ? j1 : (U.x - fIdx.x) * j1 + (fIdx.x - l.x) * j2;\n}\n\n#define GET(grid, uv, c) (texture2D(grid, uv)[c])\n#define Aplusi(uv) GET(u_A, uv, 0)\n#define Aplusj(uv) GET(u_A, uv, 1)\n#define Aplusk(uv) GET(u_A, uv, 2)\n#define Adiag(uv) GET(u_A, uv, 3)\n\nvoid main() {\n  ivec3 idx = UVtoXYZ(f_uv, u_texLength, u_count);\n\n  vec4 curr = texture2D(u_pcg, f_uv);\n\n  if (!checkIdx(idx, u_count - 1)) {\n    gl_FragColor = curr;\n    return;\n  }\n\n  ivec3 pIi = idx + ivec3(1,0,0);\n  ivec3 pJi = idx + ivec3(0,1,0);\n  ivec3 pKi = idx + ivec3(0,0,1);\n\n  vec2 pI = XYZtoUV(pIi, u_texLength, u_count);\n  vec2 pJ = XYZtoUV(pJi, u_texLength, u_count);\n  vec2 pK = XYZtoUV(pKi, u_texLength, u_count);\n\n  if (u_step == 0) {\n    if (checkIdx(pIi, u_count - 1)) {\n      curr[2] = curr[1] - 1.0 / Adiag(pI) * Aplusi(f_uv) * GET(u_pcg, pI, 1);\n    }\n    if (checkIdx(pJi, u_count - 1)) {\n      curr[2] = curr[1] - 1.0 / Adiag(pJ) * Aplusj(f_uv) * GET(u_pcg, pJ, 1);\n    }\n    if (checkIdx(pKi, u_count - 1)) {\n      curr[2] = curr[1] - 1.0 / Adiag(pK) * Aplusk(f_uv) * GET(u_pcg, pK, 1);\n    }\n  } else if (u_step == 1) {\n    float invdiag = 1.0 / Adiag(f_uv);\n    if (checkIdx(pIi, u_count - 1)) {\n      curr[2] -= invdiag * Aplusi(f_uv) * GET(u_pcg, pI, 2);\n    }\n    if (checkIdx(pJi, u_count - 1)) {\n      curr[2] -= invdiag * Aplusj(f_uv) * GET(u_pcg, pJ, 2);\n    }\n    if (checkIdx(pKi, u_count - 1)) {\n      curr[2] -= invdiag * Aplusk(f_uv) * GET(u_pcg, pK, 2);\n    }\n    if (u_setS) curr[3] = curr[2];\n  }\n\n  gl_FragColor = curr;\n}"
-
-/***/ },
-/* 45 */
-/***/ function(module, exports) {
-
-	module.exports = "\nprecision highp float;\n\nivec3 toXYZ(int idx, ivec3 count) {\n    int z = idx / (count.x * count.y);\n    int y = (idx - z * (count.x * count.y)) / count.x;\n    int x = idx - y * count.x - z * (count.x * count.y);\n\n    return ivec3(x,y,z);\n}\n\nint toFlat(ivec3 idx, ivec3 count) {\n    return idx.x + idx.y * count.x + idx.z * count.x * count.y;\n}\n\nivec3 UVtoXYZ(vec2 uv, int texLength, ivec3 count) {\n    ivec2 pIdx = ivec2(floor(float(texLength) * uv));\n    int idx = pIdx.x + pIdx.y * texLength;\n    return toXYZ(idx, count);\n}\n\nvec2 XYZtoUV(ivec3 idx, int texLength, ivec3 count) {\n    int i = toFlat(idx, count);\n    int v = i / texLength;\n    int u = i - v * texLength;\n    return (vec2(u, v) + 0.01) / float(texLength);\n}\n\nvec4 gridAt(sampler2D grid, ivec3 idx, ivec3 count, int texLength) {\n    vec2 uv = XYZtoUV(idx, texLength, count);\n    \n    return texture2D(grid, uv);\n}\n\nfloat gridComponentAt(sampler2D grid, ivec3 idx, ivec3 count, int texLength, int c) {\n    vec2 uv = XYZtoUV(idx, texLength, count);\n    \n    if (c == 0) return texture2D(grid, uv)[0];\n    if (c == 1) return texture2D(grid, uv)[1];\n    if (c == 2) return texture2D(grid, uv)[2];\n    if (c == 3) return texture2D(grid, uv)[3];\n    return 0.0;\n}\n\nbool checkIdx(ivec3 idx, ivec3 count) {\n    return all(greaterThanEqual(idx, ivec3(0,0,0))) && all(lessThan(idx, count));\n}\n\nivec3 clampIdx(ivec3 idx, ivec3 low, ivec3 high) {\n    return ivec3(clamp(vec3(idx), vec3(low), vec3(high)));\n}\n\nvec3 fractionalIndexOf(vec3 pos, vec3 min, float cellSize) {\n    return (pos - min) / cellSize;\n}\n\nivec3 indexOf(vec3 pos, vec3 min, float cellSize) {\n    return ivec3(floor(fractionalIndexOf(pos, min, cellSize)));\n}\n\nvec3 positionOf(ivec3 idx, vec3 min, float cellSize) {\n    return vec3(idx)*cellSize + min;\n}\n\nvec4 gridInterpolate(sampler2D grid, vec3 pos, vec3 min, vec3 offset, ivec3 count, int texLength, float cellSize) {\n    \n    vec3 fIdx = fractionalIndexOf(pos, min, cellSize) + offset;\n    fIdx = clamp(fIdx, vec3(0,0,0), fIdx);\n    vec3 l = clamp(floor(fIdx), vec3(0,0,0), vec3(count - 1));\n    vec3 U = clamp(ceil(fIdx), vec3(0,0,0), vec3(count - 1));\n\n    vec4 lll = gridAt(grid, ivec3(l.x, l.y, l.z), count, texLength);\n    vec4 llU = gridAt(grid, ivec3(l.x, l.y, U.z), count, texLength);\n    vec4 lUl = gridAt(grid, ivec3(l.x, U.y, l.z), count, texLength);\n    vec4 lUU = gridAt(grid, ivec3(l.x, U.y, U.z), count, texLength);\n    vec4 Ull = gridAt(grid, ivec3(U.x, l.y, l.z), count, texLength);\n    vec4 UlU = gridAt(grid, ivec3(U.x, l.y, U.z), count, texLength);\n    vec4 UUl = gridAt(grid, ivec3(U.x, U.y, l.z), count, texLength);\n    vec4 UUU = gridAt(grid, ivec3(U.x, U.y, U.z), count, texLength);\n\n    vec4 k1 = l.z == U.z ? lll : (U.z - fIdx.z) * lll + (fIdx.z - l.z) * llU;\n    vec4 k2 = l.z == U.z ? lUl : (U.z - fIdx.z) * lUl + (fIdx.z - l.z) * lUU;\n    vec4 k3 = l.z == U.z ? Ull : (U.z - fIdx.z) * Ull + (fIdx.z - l.z) * UlU;\n    vec4 k4 = l.z == U.z ? UUl : (U.z - fIdx.z) * UUl + (fIdx.z - l.z) * UUU;\n\n    vec4 j1 = l.y == U.y ? k1 : (U.y - fIdx.y) * k1 + (fIdx.y - l.y) * k2;\n    vec4 j2 = l.y == U.y ? k3 : (U.y - fIdx.y) * k3 + (fIdx.y - l.y) * k4;\n\n    return l.x == U.x ? j1 : (U.x - fIdx.x) * j1 + (fIdx.x - l.x) * j2;\n}\n\nfloat gridComponentInterpolate(sampler2D grid, vec3 pos, vec3 min, vec3 offset, ivec3 count, int texLength, float cellSize, int c) {\n    \n    vec3 fIdx = fractionalIndexOf(pos, min, cellSize) + offset;\n    fIdx = clamp(fIdx, vec3(0,0,0), fIdx);\n    vec3 l = clamp(floor(fIdx), vec3(0,0,0), vec3(count - 1));\n    vec3 U = clamp(ceil(fIdx), vec3(0,0,0), vec3(count - 1));\n\n    float lll = gridComponentAt(grid, ivec3(l.x, l.y, l.z), count, texLength, c);\n    float llU = gridComponentAt(grid, ivec3(l.x, l.y, U.z), count, texLength, c);\n    float lUl = gridComponentAt(grid, ivec3(l.x, U.y, l.z), count, texLength, c);\n    float lUU = gridComponentAt(grid, ivec3(l.x, U.y, U.z), count, texLength, c);\n    float Ull = gridComponentAt(grid, ivec3(U.x, l.y, l.z), count, texLength, c);\n    float UlU = gridComponentAt(grid, ivec3(U.x, l.y, U.z), count, texLength, c);\n    float UUl = gridComponentAt(grid, ivec3(U.x, U.y, l.z), count, texLength, c);\n    float UUU = gridComponentAt(grid, ivec3(U.x, U.y, U.z), count, texLength, c);\n\n    float k1 = l.z == U.z ? lll : (U.z - fIdx.z) * lll + (fIdx.z - l.z) * llU;\n    float k2 = l.z == U.z ? lUl : (U.z - fIdx.z) * lUl + (fIdx.z - l.z) * lUU;\n    float k3 = l.z == U.z ? Ull : (U.z - fIdx.z) * Ull + (fIdx.z - l.z) * UlU;\n    float k4 = l.z == U.z ? UUl : (U.z - fIdx.z) * UUl + (fIdx.z - l.z) * UUU;\n\n    float j1 = l.y == U.y ? k1 : (U.y - fIdx.y) * k1 + (fIdx.y - l.y) * k2;\n    float j2 = l.y == U.y ? k3 : (U.y - fIdx.y) * k3 + (fIdx.y - l.y) * k4;\n\n    return l.x == U.x ? j1 : (U.x - fIdx.x) * j1 + (fIdx.x - l.x) * j2;\n}\n\nfloat ADIAG(ivec3 idx, ivec3 count, int texLength, sampler2D types) {\n  if (!checkIdx(idx, count - 1)) return 0.0;\n  vec2 uv = XYZtoUV(idx, texLength, count);\n\n  ivec3 mIi = idx - ivec3(1,0,0);\n  ivec3 mJi = idx - ivec3(0,1,0);\n  ivec3 mKi = idx - ivec3(0,0,1);\n  ivec3 pIi = idx + ivec3(1,0,0);\n  ivec3 pJi = idx + ivec3(0,1,0);\n  ivec3 pKi = idx + ivec3(0,0,1);\n\n  vec2 mI = XYZtoUV(mIi, texLength, count);\n  vec2 mJ = XYZtoUV(mJi, texLength, count);\n  vec2 mK = XYZtoUV(mKi, texLength, count);\n  vec2 pI = XYZtoUV(pIi, texLength, count);\n  vec2 pJ = XYZtoUV(pJi, texLength, count);\n  vec2 pK = XYZtoUV(pKi, texLength, count);\n\n\n  float diag = 6.0;\n\n  if (texture2D(types, uv)[0] != 1.0) {\n    return diag;\n    // return 0.0;\n  }\n\n  if (!checkIdx(mIi, count - 1) || texture2D(types, mI)[0] == 2.0) diag--;\n  if (!checkIdx(mJi, count - 1) || texture2D(types, mJ)[0] == 2.0) diag--;\n  if (!checkIdx(mKi, count - 1) || texture2D(types, mK)[0] == 2.0) diag--;\n  if (!checkIdx(pIi, count - 1) || texture2D(types, pI)[0] == 2.0) diag--;\n  if (!checkIdx(pJi, count - 1) || texture2D(types, pJ)[0] == 2.0) diag--;\n  if (!checkIdx(pKi, count - 1) || texture2D(types, pK)[0] == 2.0) diag--;\n\n  return diag;\n}\n\nfloat AMAT(ivec3 idx1, ivec3 idx2, ivec3 count, int texLength, sampler2D types) {\n  vec2 uv1 = XYZtoUV(idx1, texLength, count);\n  vec2 uv2 = XYZtoUV(idx2, texLength, count);\n\n  if (!checkIdx(idx1, count - 1) || texture2D(types, uv1)[0] != 1.0) return 0.0;\n  if (!checkIdx(idx2, count - 1) || texture2D(types, uv2)[0] != 1.0) return 0.0;\n\n  return -1.0;\n}\n\nuniform ivec3 u_count;\nuniform sampler2D u_A;\nuniform sampler2D u_pre;\nuniform sampler2D u_types;\nuniform sampler2D u_pcg;\nuniform sampler2D u_q;\nuniform int u_texLength;\n\nuniform int u_step;\nuniform int u_iter;\nuniform bool u_setS;\n\nvarying vec2 f_uv;\n\nvarying vec4 val;\n\n#define GET(grid, uv, c) (uv.x < 0.0 ? 0.0 : texture2D(grid, uv)[c])\n#define Aplusi(uv) GET(u_A, uv, 0)\n#define Aplusj(uv) GET(u_A, uv, 1)\n#define Aplusk(uv) GET(u_A, uv, 2)\n#define Adiag(uv) GET(u_A, uv, 3)\n#define precon(uv) GET(u_pre, uv, 0)\n\nvoid main() {\n  ivec3 idx = UVtoXYZ(f_uv, u_texLength, u_count);\n  vec4 curr;\n  if (u_step == 0) {\n    curr = texture2D(u_q, f_uv);\n  } else if (u_step == 1) {\n    curr = texture2D(u_pcg, f_uv);\n  }\n  if (!checkIdx(idx, u_count - 1) || !(texture2D(u_types, f_uv)[0] == 1.0 || texture2D(u_types, f_uv)[0] == 3.0)) {\n    gl_FragColor = curr;\n    return;\n  }\n\n  vec2 mI = XYZtoUV(idx - ivec3(1,0,0), u_texLength, u_count);\n  vec2 mJ = XYZtoUV(idx - ivec3(0,1,0), u_texLength, u_count);\n  vec2 mK = XYZtoUV(idx - ivec3(0,0,1), u_texLength, u_count);\n  vec2 pI = XYZtoUV(idx + ivec3(1,0,0), u_texLength, u_count);\n  vec2 pJ = XYZtoUV(idx + ivec3(0,1,0), u_texLength, u_count);\n  vec2 pK = XYZtoUV(idx + ivec3(0,0,1), u_texLength, u_count);\n\n  if (!checkIdx(idx - ivec3(1,0,0), u_count-1)) mI[0] = -1.0;\n  if (!checkIdx(idx - ivec3(0,1,0), u_count-1)) mJ[0] = -1.0;\n  if (!checkIdx(idx - ivec3(0,0,1), u_count-1)) mK[0] = -1.0; \n  if (!checkIdx(idx + ivec3(1,0,0), u_count-1)) pI[0] = -1.0;\n  if (!checkIdx(idx + ivec3(0,1,0), u_count-1)) pJ[0] = -1.0;\n  if (!checkIdx(idx + ivec3(0,0,1), u_count-1)) pK[0] = -1.0; \n\n  // int greatestIdx = int(max(max(float(idx.x), float(idx.y)), float(idx.z)));\n  // int smallestIdx = int(min(min(float(idx.x), float(idx.y)), float(idx.z)));\n\n  // vec4 curr;\n  if (u_step == 0) {\n    // curr = texture2D(u_q, f_uv);\n    // if (u_iter == greatestIdx) {\n    if (idx.x <= u_iter && idx.y <= u_iter && idx.z <= u_iter) {\n      float t = texture2D(u_pcg, f_uv)[1]\n        - Aplusi(mI) * precon(mI) * GET(u_q, mI, 0)\n        - Aplusj(mJ) * precon(mJ) * GET(u_q, mJ, 0)\n        - Aplusk(mK) * precon(mK) * GET(u_q, mK, 0);\n        // - AMAT(idx, idx - ivec3(1,0,0), u_count, u_texLength, u_types) * precon(mI) * GET(u_q, mI, 0)\n        // - AMAT(idx, idx - ivec3(0,1,0), u_count, u_texLength, u_types) * precon(mJ) * GET(u_q, mJ, 0)\n        // - AMAT(idx, idx - ivec3(0,0,1), u_count, u_texLength, u_types) * precon(mK) * GET(u_q, mK, 0);\n      curr[0] = t * precon(f_uv);\n    }\n\n  } else if (u_step == 1) {\n    // curr = texture2D(u_pcg, f_uv);\n    // if (u_iter == smallestIdx) {\n    if (idx.x >= u_iter && idx.y >= u_iter && idx.z >= u_iter) {\n      float t = texture2D(u_q, f_uv)[0]\n        - Aplusi(f_uv) * precon(f_uv) * GET(u_pcg, pI, 2)\n        - Aplusj(f_uv) * precon(f_uv) * GET(u_pcg, pJ, 2)\n        - Aplusk(f_uv) * precon(f_uv) * GET(u_pcg, pK, 2);\n        // - AMAT(idx, idx + ivec3(1,0,0), u_count, u_texLength, u_types) * precon(f_uv) * GET(u_pcg, pI, 2)\n        // - AMAT(idx, idx + ivec3(0,1,0), u_count, u_texLength, u_types) * precon(f_uv) * GET(u_pcg, pJ, 2)\n        // - AMAT(idx, idx + ivec3(0,0,1), u_count, u_texLength, u_types) * precon(f_uv) * GET(u_pcg, pK, 2);\n      curr[2] = t * precon(f_uv);\n      if (u_setS) curr[3] = curr[2];\n      // curr = vec4(float(idx.x), float(idx.y), float(idx.z), curr[2]);\n    }\n  }\n\n  gl_FragColor = curr;\n}"
-
-/***/ },
-/* 46 */
-/***/ function(module, exports) {
-
-	module.exports = "\nattribute float v_id;\nuniform ivec3 u_count;\nuniform int u_texLength;\nuniform sampler2D u_pcg;\nvarying vec4 val;\nvarying float keep;\nuniform bool u_preconditioned;\n\nivec3 toXYZ(int idx, ivec3 count) {\n    int z = idx / (count.x * count.y);\n    int y = (idx - z * (count.x * count.y)) / count.x;\n    int x = idx - y * count.x - z * (count.x * count.y);\n\n    return ivec3(x,y,z);\n}\n\nint toFlat(ivec3 idx, ivec3 count) {\n    return idx.x + idx.y * count.x + idx.z * count.x * count.y;\n}\n\nivec3 UVtoXYZ(vec2 uv, int texLength, ivec3 count) {\n    ivec2 pIdx = ivec2(floor(float(texLength) * uv));\n    int idx = pIdx.x + pIdx.y * texLength;\n    return toXYZ(idx, count);\n}\n\nvec2 XYZtoUV(ivec3 idx, int texLength, ivec3 count) {\n    int i = toFlat(idx, count);\n    int v = i / texLength;\n    int u = i - v * texLength;\n    return (vec2(u, v) + 0.01) / float(texLength);\n}\n\nvec4 gridAt(sampler2D grid, ivec3 idx, ivec3 count, int texLength) {\n    vec2 uv = XYZtoUV(idx, texLength, count);\n    \n    return texture2D(grid, uv);\n}\n\nfloat gridComponentAt(sampler2D grid, ivec3 idx, ivec3 count, int texLength, int c) {\n    vec2 uv = XYZtoUV(idx, texLength, count);\n    \n    if (c == 0) return texture2D(grid, uv)[0];\n    if (c == 1) return texture2D(grid, uv)[1];\n    if (c == 2) return texture2D(grid, uv)[2];\n    if (c == 3) return texture2D(grid, uv)[3];\n    return 0.0;\n}\n\nbool checkIdx(ivec3 idx, ivec3 count) {\n    return all(greaterThanEqual(idx, ivec3(0,0,0))) && all(lessThan(idx, count));\n}\n\nivec3 clampIdx(ivec3 idx, ivec3 low, ivec3 high) {\n    return ivec3(clamp(vec3(idx), vec3(low), vec3(high)));\n}\n\nvec3 fractionalIndexOf(vec3 pos, vec3 min, float cellSize) {\n    return (pos - min) / cellSize;\n}\n\nivec3 indexOf(vec3 pos, vec3 min, float cellSize) {\n    return ivec3(floor(fractionalIndexOf(pos, min, cellSize)));\n}\n\nvec3 positionOf(ivec3 idx, vec3 min, float cellSize) {\n    return vec3(idx)*cellSize + min;\n}\n\nvec4 gridInterpolate(sampler2D grid, vec3 pos, vec3 min, vec3 offset, ivec3 count, int texLength, float cellSize) {\n    \n    vec3 fIdx = fractionalIndexOf(pos, min, cellSize) + offset;\n    fIdx = clamp(fIdx, vec3(0,0,0), fIdx);\n    vec3 l = clamp(floor(fIdx), vec3(0,0,0), vec3(count - 1));\n    vec3 U = clamp(ceil(fIdx), vec3(0,0,0), vec3(count - 1));\n\n    vec4 lll = gridAt(grid, ivec3(l.x, l.y, l.z), count, texLength);\n    vec4 llU = gridAt(grid, ivec3(l.x, l.y, U.z), count, texLength);\n    vec4 lUl = gridAt(grid, ivec3(l.x, U.y, l.z), count, texLength);\n    vec4 lUU = gridAt(grid, ivec3(l.x, U.y, U.z), count, texLength);\n    vec4 Ull = gridAt(grid, ivec3(U.x, l.y, l.z), count, texLength);\n    vec4 UlU = gridAt(grid, ivec3(U.x, l.y, U.z), count, texLength);\n    vec4 UUl = gridAt(grid, ivec3(U.x, U.y, l.z), count, texLength);\n    vec4 UUU = gridAt(grid, ivec3(U.x, U.y, U.z), count, texLength);\n\n    vec4 k1 = l.z == U.z ? lll : (U.z - fIdx.z) * lll + (fIdx.z - l.z) * llU;\n    vec4 k2 = l.z == U.z ? lUl : (U.z - fIdx.z) * lUl + (fIdx.z - l.z) * lUU;\n    vec4 k3 = l.z == U.z ? Ull : (U.z - fIdx.z) * Ull + (fIdx.z - l.z) * UlU;\n    vec4 k4 = l.z == U.z ? UUl : (U.z - fIdx.z) * UUl + (fIdx.z - l.z) * UUU;\n\n    vec4 j1 = l.y == U.y ? k1 : (U.y - fIdx.y) * k1 + (fIdx.y - l.y) * k2;\n    vec4 j2 = l.y == U.y ? k3 : (U.y - fIdx.y) * k3 + (fIdx.y - l.y) * k4;\n\n    return l.x == U.x ? j1 : (U.x - fIdx.x) * j1 + (fIdx.x - l.x) * j2;\n}\n\nfloat gridComponentInterpolate(sampler2D grid, vec3 pos, vec3 min, vec3 offset, ivec3 count, int texLength, float cellSize, int c) {\n    \n    vec3 fIdx = fractionalIndexOf(pos, min, cellSize) + offset;\n    fIdx = clamp(fIdx, vec3(0,0,0), fIdx);\n    vec3 l = clamp(floor(fIdx), vec3(0,0,0), vec3(count - 1));\n    vec3 U = clamp(ceil(fIdx), vec3(0,0,0), vec3(count - 1));\n\n    float lll = gridComponentAt(grid, ivec3(l.x, l.y, l.z), count, texLength, c);\n    float llU = gridComponentAt(grid, ivec3(l.x, l.y, U.z), count, texLength, c);\n    float lUl = gridComponentAt(grid, ivec3(l.x, U.y, l.z), count, texLength, c);\n    float lUU = gridComponentAt(grid, ivec3(l.x, U.y, U.z), count, texLength, c);\n    float Ull = gridComponentAt(grid, ivec3(U.x, l.y, l.z), count, texLength, c);\n    float UlU = gridComponentAt(grid, ivec3(U.x, l.y, U.z), count, texLength, c);\n    float UUl = gridComponentAt(grid, ivec3(U.x, U.y, l.z), count, texLength, c);\n    float UUU = gridComponentAt(grid, ivec3(U.x, U.y, U.z), count, texLength, c);\n\n    float k1 = l.z == U.z ? lll : (U.z - fIdx.z) * lll + (fIdx.z - l.z) * llU;\n    float k2 = l.z == U.z ? lUl : (U.z - fIdx.z) * lUl + (fIdx.z - l.z) * lUU;\n    float k3 = l.z == U.z ? Ull : (U.z - fIdx.z) * Ull + (fIdx.z - l.z) * UlU;\n    float k4 = l.z == U.z ? UUl : (U.z - fIdx.z) * UUl + (fIdx.z - l.z) * UUU;\n\n    float j1 = l.y == U.y ? k1 : (U.y - fIdx.y) * k1 + (fIdx.y - l.y) * k2;\n    float j2 = l.y == U.y ? k3 : (U.y - fIdx.y) * k3 + (fIdx.y - l.y) * k4;\n\n    return l.x == U.x ? j1 : (U.x - fIdx.x) * j1 + (fIdx.x - l.x) * j2;\n}\n\nvoid main() {\n  gl_PointSize = 1.0;\n\n  int id = int(v_id);\n\n  ivec3 idx = toXYZ(id, u_count);\n\n  vec4 texVal = texture2D(u_pcg, XYZtoUV(idx, u_texLength, u_count));\n\n  keep = 1.0;\n\n  if (u_preconditioned) {\n    texVal[0] = texVal[1] * texVal[2];\n  } else {\n    texVal[0] = texVal[1] * texVal[1];\n  }\n  \n  val = texVal;\n\n  if (!checkIdx(idx, u_count-1)) val = vec4(0);\n\n  gl_Position = vec4(0,0,0,1);\n}"
-
-/***/ },
-/* 47 */
-/***/ function(module, exports) {
-
-	module.exports = "\nprecision highp float;\n\nuniform sampler2D u_A;\nuniform sampler2D u_types;\nuniform sampler2D u_pcg;\nuniform ivec3 u_count;\nuniform int u_texLength;\nuniform float u_scale;\n\nvarying vec2 f_uv;\n\nivec3 toXYZ(int idx, ivec3 count) {\n    int z = idx / (count.x * count.y);\n    int y = (idx - z * (count.x * count.y)) / count.x;\n    int x = idx - y * count.x - z * (count.x * count.y);\n\n    return ivec3(x,y,z);\n}\n\nint toFlat(ivec3 idx, ivec3 count) {\n    return idx.x + idx.y * count.x + idx.z * count.x * count.y;\n}\n\nivec3 UVtoXYZ(vec2 uv, int texLength, ivec3 count) {\n    ivec2 pIdx = ivec2(floor(float(texLength) * uv));\n    int idx = pIdx.x + pIdx.y * texLength;\n    return toXYZ(idx, count);\n}\n\nvec2 XYZtoUV(ivec3 idx, int texLength, ivec3 count) {\n    int i = toFlat(idx, count);\n    int v = i / texLength;\n    int u = i - v * texLength;\n    return (vec2(u, v) + 0.01) / float(texLength);\n}\n\nvec4 gridAt(sampler2D grid, ivec3 idx, ivec3 count, int texLength) {\n    vec2 uv = XYZtoUV(idx, texLength, count);\n    \n    return texture2D(grid, uv);\n}\n\nfloat gridComponentAt(sampler2D grid, ivec3 idx, ivec3 count, int texLength, int c) {\n    vec2 uv = XYZtoUV(idx, texLength, count);\n    \n    if (c == 0) return texture2D(grid, uv)[0];\n    if (c == 1) return texture2D(grid, uv)[1];\n    if (c == 2) return texture2D(grid, uv)[2];\n    if (c == 3) return texture2D(grid, uv)[3];\n    return 0.0;\n}\n\nbool checkIdx(ivec3 idx, ivec3 count) {\n    return all(greaterThanEqual(idx, ivec3(0,0,0))) && all(lessThan(idx, count));\n}\n\nivec3 clampIdx(ivec3 idx, ivec3 low, ivec3 high) {\n    return ivec3(clamp(vec3(idx), vec3(low), vec3(high)));\n}\n\nvec3 fractionalIndexOf(vec3 pos, vec3 min, float cellSize) {\n    return (pos - min) / cellSize;\n}\n\nivec3 indexOf(vec3 pos, vec3 min, float cellSize) {\n    return ivec3(floor(fractionalIndexOf(pos, min, cellSize)));\n}\n\nvec3 positionOf(ivec3 idx, vec3 min, float cellSize) {\n    return vec3(idx)*cellSize + min;\n}\n\nvec4 gridInterpolate(sampler2D grid, vec3 pos, vec3 min, vec3 offset, ivec3 count, int texLength, float cellSize) {\n    \n    vec3 fIdx = fractionalIndexOf(pos, min, cellSize) + offset;\n    fIdx = clamp(fIdx, vec3(0,0,0), fIdx);\n    vec3 l = clamp(floor(fIdx), vec3(0,0,0), vec3(count - 1));\n    vec3 U = clamp(ceil(fIdx), vec3(0,0,0), vec3(count - 1));\n\n    vec4 lll = gridAt(grid, ivec3(l.x, l.y, l.z), count, texLength);\n    vec4 llU = gridAt(grid, ivec3(l.x, l.y, U.z), count, texLength);\n    vec4 lUl = gridAt(grid, ivec3(l.x, U.y, l.z), count, texLength);\n    vec4 lUU = gridAt(grid, ivec3(l.x, U.y, U.z), count, texLength);\n    vec4 Ull = gridAt(grid, ivec3(U.x, l.y, l.z), count, texLength);\n    vec4 UlU = gridAt(grid, ivec3(U.x, l.y, U.z), count, texLength);\n    vec4 UUl = gridAt(grid, ivec3(U.x, U.y, l.z), count, texLength);\n    vec4 UUU = gridAt(grid, ivec3(U.x, U.y, U.z), count, texLength);\n\n    vec4 k1 = l.z == U.z ? lll : (U.z - fIdx.z) * lll + (fIdx.z - l.z) * llU;\n    vec4 k2 = l.z == U.z ? lUl : (U.z - fIdx.z) * lUl + (fIdx.z - l.z) * lUU;\n    vec4 k3 = l.z == U.z ? Ull : (U.z - fIdx.z) * Ull + (fIdx.z - l.z) * UlU;\n    vec4 k4 = l.z == U.z ? UUl : (U.z - fIdx.z) * UUl + (fIdx.z - l.z) * UUU;\n\n    vec4 j1 = l.y == U.y ? k1 : (U.y - fIdx.y) * k1 + (fIdx.y - l.y) * k2;\n    vec4 j2 = l.y == U.y ? k3 : (U.y - fIdx.y) * k3 + (fIdx.y - l.y) * k4;\n\n    return l.x == U.x ? j1 : (U.x - fIdx.x) * j1 + (fIdx.x - l.x) * j2;\n}\n\nfloat gridComponentInterpolate(sampler2D grid, vec3 pos, vec3 min, vec3 offset, ivec3 count, int texLength, float cellSize, int c) {\n    \n    vec3 fIdx = fractionalIndexOf(pos, min, cellSize) + offset;\n    fIdx = clamp(fIdx, vec3(0,0,0), fIdx);\n    vec3 l = clamp(floor(fIdx), vec3(0,0,0), vec3(count - 1));\n    vec3 U = clamp(ceil(fIdx), vec3(0,0,0), vec3(count - 1));\n\n    float lll = gridComponentAt(grid, ivec3(l.x, l.y, l.z), count, texLength, c);\n    float llU = gridComponentAt(grid, ivec3(l.x, l.y, U.z), count, texLength, c);\n    float lUl = gridComponentAt(grid, ivec3(l.x, U.y, l.z), count, texLength, c);\n    float lUU = gridComponentAt(grid, ivec3(l.x, U.y, U.z), count, texLength, c);\n    float Ull = gridComponentAt(grid, ivec3(U.x, l.y, l.z), count, texLength, c);\n    float UlU = gridComponentAt(grid, ivec3(U.x, l.y, U.z), count, texLength, c);\n    float UUl = gridComponentAt(grid, ivec3(U.x, U.y, l.z), count, texLength, c);\n    float UUU = gridComponentAt(grid, ivec3(U.x, U.y, U.z), count, texLength, c);\n\n    float k1 = l.z == U.z ? lll : (U.z - fIdx.z) * lll + (fIdx.z - l.z) * llU;\n    float k2 = l.z == U.z ? lUl : (U.z - fIdx.z) * lUl + (fIdx.z - l.z) * lUU;\n    float k3 = l.z == U.z ? Ull : (U.z - fIdx.z) * Ull + (fIdx.z - l.z) * UlU;\n    float k4 = l.z == U.z ? UUl : (U.z - fIdx.z) * UUl + (fIdx.z - l.z) * UUU;\n\n    float j1 = l.y == U.y ? k1 : (U.y - fIdx.y) * k1 + (fIdx.y - l.y) * k2;\n    float j2 = l.y == U.y ? k3 : (U.y - fIdx.y) * k3 + (fIdx.y - l.y) * k4;\n\n    return l.x == U.x ? j1 : (U.x - fIdx.x) * j1 + (fIdx.x - l.x) * j2;\n}\n\nfloat ADIAG(ivec3 idx, ivec3 count, int texLength, sampler2D types) {\n  if (!checkIdx(idx, count - 1)) return 0.0;\n  vec2 uv = XYZtoUV(idx, texLength, count);\n\n  ivec3 mIi = idx - ivec3(1,0,0);\n  ivec3 mJi = idx - ivec3(0,1,0);\n  ivec3 mKi = idx - ivec3(0,0,1);\n  ivec3 pIi = idx + ivec3(1,0,0);\n  ivec3 pJi = idx + ivec3(0,1,0);\n  ivec3 pKi = idx + ivec3(0,0,1);\n\n  vec2 mI = XYZtoUV(mIi, texLength, count);\n  vec2 mJ = XYZtoUV(mJi, texLength, count);\n  vec2 mK = XYZtoUV(mKi, texLength, count);\n  vec2 pI = XYZtoUV(pIi, texLength, count);\n  vec2 pJ = XYZtoUV(pJi, texLength, count);\n  vec2 pK = XYZtoUV(pKi, texLength, count);\n\n\n  float diag = 6.0;\n\n  if (texture2D(types, uv)[0] != 1.0) {\n    return diag;\n    // return 0.0;\n  }\n\n  if (!checkIdx(mIi, count - 1) || texture2D(types, mI)[0] == 2.0) diag--;\n  if (!checkIdx(mJi, count - 1) || texture2D(types, mJ)[0] == 2.0) diag--;\n  if (!checkIdx(mKi, count - 1) || texture2D(types, mK)[0] == 2.0) diag--;\n  if (!checkIdx(pIi, count - 1) || texture2D(types, pI)[0] == 2.0) diag--;\n  if (!checkIdx(pJi, count - 1) || texture2D(types, pJ)[0] == 2.0) diag--;\n  if (!checkIdx(pKi, count - 1) || texture2D(types, pK)[0] == 2.0) diag--;\n\n  return diag;\n}\n\nfloat AMAT(ivec3 idx1, ivec3 idx2, ivec3 count, int texLength, sampler2D types) {\n  vec2 uv1 = XYZtoUV(idx1, texLength, count);\n  vec2 uv2 = XYZtoUV(idx2, texLength, count);\n\n  if (!checkIdx(idx1, count - 1) || texture2D(types, uv1)[0] != 1.0) return 0.0;\n  if (!checkIdx(idx2, count - 1) || texture2D(types, uv2)[0] != 1.0) return 0.0;\n\n  return -1.0;\n}\n\n#define GET(grid, uv, c) (texture2D(grid, uv)[c])\n#define Aplusi(uv) GET(u_A, uv, 0)\n#define Aplusj(uv) GET(u_A, uv, 1)\n#define Aplusk(uv) GET(u_A, uv, 2)\n#define Adiag(uv) GET(u_A, uv, 3)\n\nvoid main() {\n  ivec3 idx = UVtoXYZ(f_uv, u_texLength, u_count);\n  vec4 curr = texture2D(u_pcg, f_uv);\n  if (!checkIdx(idx, u_count - 1)) {\n    gl_FragColor = curr;\n    return;\n  }\n\n  ivec3 mIi = idx - ivec3(1,0,0);\n  ivec3 mJi = idx - ivec3(0,1,0);\n  ivec3 mKi = idx - ivec3(0,0,1);\n  ivec3 pIi = idx + ivec3(1,0,0);\n  ivec3 pJi = idx + ivec3(0,1,0);\n  ivec3 pKi = idx + ivec3(0,0,1);\n\n  vec2 mI = XYZtoUV(mIi, u_texLength, u_count);\n  vec2 mJ = XYZtoUV(mJi, u_texLength, u_count);\n  vec2 mK = XYZtoUV(mKi, u_texLength, u_count);\n  vec2 pI = XYZtoUV(pIi, u_texLength, u_count);\n  vec2 pJ = XYZtoUV(pJi, u_texLength, u_count);\n  vec2 pK = XYZtoUV(pKi, u_texLength, u_count);\n\n  float val = 0.0;\n  if (checkIdx(mIi, u_count - 1)) {\n    val += Aplusi(mI) * GET(u_pcg, mI, 3);\n    // val += AMAT(idx, idx - ivec3(1,0,0), u_count, u_texLength, u_types) * GET(u_pcg, mI, 3);\n  }\n  if (checkIdx(mJi, u_count - 1)) {\n    val += Aplusj(mJ) * GET(u_pcg, mJ, 3);\n    // val += AMAT(idx, idx - ivec3(0,1,0), u_count, u_texLength, u_types) * GET(u_pcg, mJ, 3);\n  }\n  if (checkIdx(mKi, u_count - 1)) {\n    val += Aplusk(mK) * GET(u_pcg, mK, 3);\n    // val += AMAT(idx, idx - ivec3(0,0,1), u_count, u_texLength, u_types) * GET(u_pcg, mK, 3);\n  }\n\n  val += Adiag(f_uv) * GET(u_pcg, f_uv, 3);\n  // val += ADIAG(idx, u_count, u_texLength, u_types) * GET(u_pcg, f_uv, 3);\n  \n  if (checkIdx(pIi, u_count - 1)) {\n    val += Aplusi(f_uv) * GET(u_pcg, pI, 3);\n    // val += AMAT(idx, idx + ivec3(1,0,0), u_count, u_texLength, u_types) * GET(u_pcg, pI, 3);\n  }\n  if (checkIdx(pJi, u_count - 1)) {\n    val += Aplusj(f_uv) * GET(u_pcg, pJ, 3);\n    // val += AMAT(idx, idx + ivec3(0,1,0), u_count, u_texLength, u_types) * GET(u_pcg, pJ, 3);\n  }\n  if (checkIdx(pKi, u_count - 1)) {\n    val += Aplusk(f_uv) * GET(u_pcg, pK, 3);\n    // val += AMAT(idx, idx + ivec3(0,0,1), u_count, u_texLength, u_types) * GET(u_pcg, pK, 3);\n  }\n\n  curr[2] = u_scale * val;\n  gl_FragColor = curr;\n}\n\n// void main() {\n//   ivec3 idx = UVtoXYZ(f_uv, u_texLength, u_count);\n\n//   if (!checkIdx(idx, u_count - 1)) discard;\n\n//   vec4 curr = texture2D(u_pcg, f_uv);\n\n//   if (texture2D(u_types, f_uv)[0] != 1.0) {\n//     curr[2] = 0.0;\n//     gl_FragColor = curr;\n//     return; \n//   }\n\n//   ivec3 mIi = clampIdx(idx - ivec3(1,0,0), ivec3(0,0,0), u_count - 2);\n//   ivec3 mJi = clampIdx(idx - ivec3(0,1,0), ivec3(0,0,0), u_count - 2);\n//   ivec3 mKi = clampIdx(idx - ivec3(0,0,1), ivec3(0,0,0), u_count - 2);\n//   ivec3 pIi = clampIdx(idx + ivec3(1,0,0), ivec3(0,0,0), u_count - 2);\n//   ivec3 pJi = clampIdx(idx + ivec3(0,1,0), ivec3(0,0,0), u_count - 2);\n//   ivec3 pKi = clampIdx(idx + ivec3(0,0,1), ivec3(0,0,0), u_count - 2);\n\n//   vec2 mI = XYZtoUV(mIi, u_texLength, u_count);\n//   vec2 mJ = XYZtoUV(mJi, u_texLength, u_count);\n//   vec2 mK = XYZtoUV(mKi, u_texLength, u_count);\n//   vec2 pI = XYZtoUV(pIi, u_texLength, u_count);\n//   vec2 pJ = XYZtoUV(pJi, u_texLength, u_count);\n//   vec2 pK = XYZtoUV(pKi, u_texLength, u_count);\n\n//   float mIt = texture2D(u_types, mI)[0];\n//   float mJt = texture2D(u_types, mJ)[0];\n//   float mKt = texture2D(u_types, mK)[0];\n//   float pIt = texture2D(u_types, pI)[0];\n//   float pJt = texture2D(u_types, pJ)[0];\n//   float pKt = texture2D(u_types, pK)[0];\n\n//   float val = 0.0;\n//   int nonsolid = 6;\n\n//   if (mIt == 1.0) {\n//     val -= texture2D(u_types, mI)[3];\n//   } else if (mIt == 2.0) {\n//     nonsolid--;\n//   }\n\n//   if (mJt == 1.0) {\n//     val -= texture2D(u_types, mJ)[3];\n//   } else if (mJt == 2.0) {\n//     nonsolid--;\n//   }\n\n//   if (mKt == 1.0) {\n//     val -= texture2D(u_types, mK)[3];\n//   } else if (mKt == 2.0) {\n//     nonsolid--;\n//   }\n\n//   if (pIt == 1.0) {\n//     val -= texture2D(u_types, pI)[3];\n//   } else if (pIt == 2.0) {\n//     nonsolid--;\n//   }\n\n//   if (pJt == 1.0) {\n//     val -= texture2D(u_types, pJ)[3];\n//   } else if (pJt == 2.0) {\n//     nonsolid--;\n//   }\n\n//   if (pKt == 1.0) {\n//     val -= texture2D(u_types, pK)[3];\n//   } else if (pKt == 2.0) {\n//     nonsolid--;\n//   }\n\n//   val += float(nonsolid) * curr[3];\n\n//   curr[2] = u_scale * val;\n//   gl_FragColor = curr;\n// }"
-
-/***/ },
-/* 48 */
-/***/ function(module, exports) {
-
-	module.exports = "\nprecision highp float;\n\nuniform sampler2D u_pcg;\n\nvarying vec2 f_uv;\n\nvoid main() {\n  vec4 val = texture2D(u_pcg, f_uv);\n  val[2] = 0.0;\n  gl_FragColor = val;\n}"
-
-/***/ },
-/* 49 */
-/***/ function(module, exports) {
-
-	module.exports = "\nattribute float v_id;\nuniform ivec3 u_count;\nuniform int u_texLength;\nuniform float u_scale;\nuniform sampler2D u_A;\nuniform sampler2D u_pcg;\nvarying vec4 val;\nvarying float keep;\n\nivec3 toXYZ(int idx, ivec3 count) {\n    int z = idx / (count.x * count.y);\n    int y = (idx - z * (count.x * count.y)) / count.x;\n    int x = idx - y * count.x - z * (count.x * count.y);\n\n    return ivec3(x,y,z);\n}\n\nint toFlat(ivec3 idx, ivec3 count) {\n    return idx.x + idx.y * count.x + idx.z * count.x * count.y;\n}\n\nivec3 UVtoXYZ(vec2 uv, int texLength, ivec3 count) {\n    ivec2 pIdx = ivec2(floor(float(texLength) * uv));\n    int idx = pIdx.x + pIdx.y * texLength;\n    return toXYZ(idx, count);\n}\n\nvec2 XYZtoUV(ivec3 idx, int texLength, ivec3 count) {\n    int i = toFlat(idx, count);\n    int v = i / texLength;\n    int u = i - v * texLength;\n    return (vec2(u, v) + 0.01) / float(texLength);\n}\n\nvec4 gridAt(sampler2D grid, ivec3 idx, ivec3 count, int texLength) {\n    vec2 uv = XYZtoUV(idx, texLength, count);\n    \n    return texture2D(grid, uv);\n}\n\nfloat gridComponentAt(sampler2D grid, ivec3 idx, ivec3 count, int texLength, int c) {\n    vec2 uv = XYZtoUV(idx, texLength, count);\n    \n    if (c == 0) return texture2D(grid, uv)[0];\n    if (c == 1) return texture2D(grid, uv)[1];\n    if (c == 2) return texture2D(grid, uv)[2];\n    if (c == 3) return texture2D(grid, uv)[3];\n    return 0.0;\n}\n\nbool checkIdx(ivec3 idx, ivec3 count) {\n    return all(greaterThanEqual(idx, ivec3(0,0,0))) && all(lessThan(idx, count));\n}\n\nivec3 clampIdx(ivec3 idx, ivec3 low, ivec3 high) {\n    return ivec3(clamp(vec3(idx), vec3(low), vec3(high)));\n}\n\nvec3 fractionalIndexOf(vec3 pos, vec3 min, float cellSize) {\n    return (pos - min) / cellSize;\n}\n\nivec3 indexOf(vec3 pos, vec3 min, float cellSize) {\n    return ivec3(floor(fractionalIndexOf(pos, min, cellSize)));\n}\n\nvec3 positionOf(ivec3 idx, vec3 min, float cellSize) {\n    return vec3(idx)*cellSize + min;\n}\n\nvec4 gridInterpolate(sampler2D grid, vec3 pos, vec3 min, vec3 offset, ivec3 count, int texLength, float cellSize) {\n    \n    vec3 fIdx = fractionalIndexOf(pos, min, cellSize) + offset;\n    fIdx = clamp(fIdx, vec3(0,0,0), fIdx);\n    vec3 l = clamp(floor(fIdx), vec3(0,0,0), vec3(count - 1));\n    vec3 U = clamp(ceil(fIdx), vec3(0,0,0), vec3(count - 1));\n\n    vec4 lll = gridAt(grid, ivec3(l.x, l.y, l.z), count, texLength);\n    vec4 llU = gridAt(grid, ivec3(l.x, l.y, U.z), count, texLength);\n    vec4 lUl = gridAt(grid, ivec3(l.x, U.y, l.z), count, texLength);\n    vec4 lUU = gridAt(grid, ivec3(l.x, U.y, U.z), count, texLength);\n    vec4 Ull = gridAt(grid, ivec3(U.x, l.y, l.z), count, texLength);\n    vec4 UlU = gridAt(grid, ivec3(U.x, l.y, U.z), count, texLength);\n    vec4 UUl = gridAt(grid, ivec3(U.x, U.y, l.z), count, texLength);\n    vec4 UUU = gridAt(grid, ivec3(U.x, U.y, U.z), count, texLength);\n\n    vec4 k1 = l.z == U.z ? lll : (U.z - fIdx.z) * lll + (fIdx.z - l.z) * llU;\n    vec4 k2 = l.z == U.z ? lUl : (U.z - fIdx.z) * lUl + (fIdx.z - l.z) * lUU;\n    vec4 k3 = l.z == U.z ? Ull : (U.z - fIdx.z) * Ull + (fIdx.z - l.z) * UlU;\n    vec4 k4 = l.z == U.z ? UUl : (U.z - fIdx.z) * UUl + (fIdx.z - l.z) * UUU;\n\n    vec4 j1 = l.y == U.y ? k1 : (U.y - fIdx.y) * k1 + (fIdx.y - l.y) * k2;\n    vec4 j2 = l.y == U.y ? k3 : (U.y - fIdx.y) * k3 + (fIdx.y - l.y) * k4;\n\n    return l.x == U.x ? j1 : (U.x - fIdx.x) * j1 + (fIdx.x - l.x) * j2;\n}\n\nfloat gridComponentInterpolate(sampler2D grid, vec3 pos, vec3 min, vec3 offset, ivec3 count, int texLength, float cellSize, int c) {\n    \n    vec3 fIdx = fractionalIndexOf(pos, min, cellSize) + offset;\n    fIdx = clamp(fIdx, vec3(0,0,0), fIdx);\n    vec3 l = clamp(floor(fIdx), vec3(0,0,0), vec3(count - 1));\n    vec3 U = clamp(ceil(fIdx), vec3(0,0,0), vec3(count - 1));\n\n    float lll = gridComponentAt(grid, ivec3(l.x, l.y, l.z), count, texLength, c);\n    float llU = gridComponentAt(grid, ivec3(l.x, l.y, U.z), count, texLength, c);\n    float lUl = gridComponentAt(grid, ivec3(l.x, U.y, l.z), count, texLength, c);\n    float lUU = gridComponentAt(grid, ivec3(l.x, U.y, U.z), count, texLength, c);\n    float Ull = gridComponentAt(grid, ivec3(U.x, l.y, l.z), count, texLength, c);\n    float UlU = gridComponentAt(grid, ivec3(U.x, l.y, U.z), count, texLength, c);\n    float UUl = gridComponentAt(grid, ivec3(U.x, U.y, l.z), count, texLength, c);\n    float UUU = gridComponentAt(grid, ivec3(U.x, U.y, U.z), count, texLength, c);\n\n    float k1 = l.z == U.z ? lll : (U.z - fIdx.z) * lll + (fIdx.z - l.z) * llU;\n    float k2 = l.z == U.z ? lUl : (U.z - fIdx.z) * lUl + (fIdx.z - l.z) * lUU;\n    float k3 = l.z == U.z ? Ull : (U.z - fIdx.z) * Ull + (fIdx.z - l.z) * UlU;\n    float k4 = l.z == U.z ? UUl : (U.z - fIdx.z) * UUl + (fIdx.z - l.z) * UUU;\n\n    float j1 = l.y == U.y ? k1 : (U.y - fIdx.y) * k1 + (fIdx.y - l.y) * k2;\n    float j2 = l.y == U.y ? k3 : (U.y - fIdx.y) * k3 + (fIdx.y - l.y) * k4;\n\n    return l.x == U.x ? j1 : (U.x - fIdx.x) * j1 + (fIdx.x - l.x) * j2;\n}\n\n#define GET(grid, uv, c) (texture2D(grid, uv)[c])\n#define Aplusi(uv) GET(u_A, uv, 0)\n#define Aplusj(uv) GET(u_A, uv, 1)\n#define Aplusk(uv) GET(u_A, uv, 2)\n#define Adiag(uv) GET(u_A, uv, 3)\n\nvoid main() {\n  gl_PointSize = 1.0;\n  keep = 1.0;\n\n  int id = int(v_id);\n\n  ivec3 idx = toXYZ(id / 7, u_count);\n  vec2 uv = XYZtoUV(idx, u_texLength, u_count);\n\n  float s = texture2D(u_pcg, uv)[3];\n\n  int t = id - (id / 7) * 7;\n\n  // gl_Position = vec4(uv * 2.0 - 1.0, 0.0, 1.0);\n  \n  // take the current item at index i in s and\n\n  // idx is the s index\n\n  ivec3 tgtIdx;\n  if (t == 0) {\n    tgtIdx = idx + ivec3(1,0,0);\n  } else if (t == 1) {\n    tgtIdx = idx + ivec3(0,1,0);\n  } else if (t == 2) {\n    tgtIdx = idx + ivec3(0,0,1);\n  } else if (t == 3) {\n    tgtIdx = idx;\n  } else if (t == 4) {\n    tgtIdx = idx - ivec3(1,0,0);\n  } else if (t == 5) {\n    tgtIdx = idx - ivec3(0,1,0);\n  } else if (t == 6) {\n    tgtIdx = idx - ivec3(0,0,1);\n  }\n\n  vec2 tgt = XYZtoUV(tgtIdx, u_texLength, u_count);\n  vec2 mI = XYZtoUV(tgtIdx - ivec3(1,0,0), u_texLength, u_count);\n  vec2 mJ = XYZtoUV(tgtIdx - ivec3(0,1,0), u_texLength, u_count);\n  vec2 mK = XYZtoUV(tgtIdx - ivec3(0,0,1), u_texLength, u_count);\n  // vec2 pI = XYZtoUV(tgtIdx + ivec3(1,0,0), u_texLength, u_count);\n  // vec2 pJ = XYZtoUV(tgtIdx + ivec3(0,1,0), u_texLength, u_count);\n  // vec2 pK = XYZtoUV(tgtIdx + ivec3(0,0,1), u_texLength, u_count);\n\n  float v;\n  if (t == 0) {\n    v = Aplusi(uv) * s;\n    // if (!checkIdx(tgtIdx, u_count - 1)) keep = 0.0;\n  } else if (t == 1) {\n    v = Aplusj(uv) * s;\n    // if (!checkIdx(tgtIdx, u_count - 1)) keep = 0.0;\n  } else if (t == 2) {\n    v = Aplusk(uv) * s;\n    // if (!checkIdx(tgtIdx, u_count - 1)) keep = 0.0;\n  } else if (t == 3) {\n    v = Adiag(uv) * s;\n    // if (!checkIdx(tgtIdx, u_count - 1)) keep = 0.0;\n  } else if (t == 4) {\n    v = Aplusi(tgt) * s;\n    // if (!checkIdx(tgtIdx - ivec3(1,0,0), u_count - 1)) v = 0.0;\n  } else if (t == 5) {\n    v = Aplusj(tgt) * s;\n    // if (!checkIdx(tgtIdx - ivec3(0,1,0), u_count - 1)) v = 0.0;\n  } else if (t == 6) {\n    v = Aplusk(tgt) * s;\n    // if (!checkIdx(tgtIdx - ivec3(0,0,1), u_count - 1)) v = 0.0;\n  }\n\n  //val = texture2D(u_pcg, tgt) / 7.0;\n\n  if (!checkIdx(tgtIdx, u_count - 1)) {\n    keep = 0.0;\n    //val[2] = 0.0;\n    val = vec4(0,0,0,0);\n  } else {\n    // val[2] = v;\n    val = vec4(0, 0, u_scale * v, 0);\n  }\n\n  gl_Position = vec4(tgt * 2.0 - 1.0, 0.0, 1.0);\n  \n  // ivec3 tgtIdx;\n  // float v;\n  // if (t == 0) {\n  //   tgtIdx = idx + ivec3(1,0,0);\n  //   v = texture2D(u_A, uv)[0] * s;\n  // } else if (t == 1) {\n  //   tgtIdx = idx + ivec3(0,1,0);\n  //   v = texture2D(u_A, uv)[1] * s;\n  // } else if (t == 2) {\n  //   tgtIdx = idx + ivec3(0,0,1);\n  //   v = texture2D(u_A, uv)[2] * s;\n  // } else if (t == 3) {\n  //   tgtIdx = idx;\n  //   v = texture2D(u_A, uv)[3] * s;\n  // } else if (t == 4) {\n  //   tgtIdx = idx;\n  //   v = texture2D(u_A, XYZtoUV(idx - ivec3(1,0,0), u_texLength, u_count))[0] * s;\n  //   if (!checkIdx(idx - ivec3(1,0,0), u_count - 1)) v = 0.0;\n  // } else if (t == 5) {\n  //   tgtIdx = idx;\n  //   v = texture2D(u_A, XYZtoUV(idx - ivec3(0,1,0), u_texLength, u_count))[1] * s;\n  //   if (!checkIdx(idx - ivec3(0,1,0), u_count - 1)) v = 0.0;\n  // } else if (t == 6) {\n  //   tgtIdx = idx;\n  //   v = texture2D(u_A, XYZtoUV(idx - ivec3(0,0,1), u_texLength, u_count))[2] * s;\n  //   if (!checkIdx(idx - ivec3(0,0,1), u_count - 1)) v = 0.0;\n  // }\n\n  // val = texture2D(u_pcg, XYZtoUV(tgtIdx, u_texLength, u_count)) / 4.0;\n  // val[2] = v;\n\n  // if(!checkIdx(tgtIdx, u_count - 1) || !checkIdx(idx, u_count - 1)) {\n  //   val[2] = 0.0;\n  // }\n\n  // gl_Position = vec4(XYZtoUV(tgtIdx, u_texLength, u_count) * 2.0 - 1.0, 0.0, 1.0);\n}"
-
-/***/ },
-/* 50 */
-/***/ function(module, exports) {
-
-	module.exports = "\nattribute float v_id;\nuniform ivec3 u_count;\nuniform int u_texLength;\nuniform sampler2D u_pcg;\nvarying vec4 val;\nvarying float keep;\n\nivec3 toXYZ(int idx, ivec3 count) {\n    int z = idx / (count.x * count.y);\n    int y = (idx - z * (count.x * count.y)) / count.x;\n    int x = idx - y * count.x - z * (count.x * count.y);\n\n    return ivec3(x,y,z);\n}\n\nint toFlat(ivec3 idx, ivec3 count) {\n    return idx.x + idx.y * count.x + idx.z * count.x * count.y;\n}\n\nivec3 UVtoXYZ(vec2 uv, int texLength, ivec3 count) {\n    ivec2 pIdx = ivec2(floor(float(texLength) * uv));\n    int idx = pIdx.x + pIdx.y * texLength;\n    return toXYZ(idx, count);\n}\n\nvec2 XYZtoUV(ivec3 idx, int texLength, ivec3 count) {\n    int i = toFlat(idx, count);\n    int v = i / texLength;\n    int u = i - v * texLength;\n    return (vec2(u, v) + 0.01) / float(texLength);\n}\n\nvec4 gridAt(sampler2D grid, ivec3 idx, ivec3 count, int texLength) {\n    vec2 uv = XYZtoUV(idx, texLength, count);\n    \n    return texture2D(grid, uv);\n}\n\nfloat gridComponentAt(sampler2D grid, ivec3 idx, ivec3 count, int texLength, int c) {\n    vec2 uv = XYZtoUV(idx, texLength, count);\n    \n    if (c == 0) return texture2D(grid, uv)[0];\n    if (c == 1) return texture2D(grid, uv)[1];\n    if (c == 2) return texture2D(grid, uv)[2];\n    if (c == 3) return texture2D(grid, uv)[3];\n    return 0.0;\n}\n\nbool checkIdx(ivec3 idx, ivec3 count) {\n    return all(greaterThanEqual(idx, ivec3(0,0,0))) && all(lessThan(idx, count));\n}\n\nivec3 clampIdx(ivec3 idx, ivec3 low, ivec3 high) {\n    return ivec3(clamp(vec3(idx), vec3(low), vec3(high)));\n}\n\nvec3 fractionalIndexOf(vec3 pos, vec3 min, float cellSize) {\n    return (pos - min) / cellSize;\n}\n\nivec3 indexOf(vec3 pos, vec3 min, float cellSize) {\n    return ivec3(floor(fractionalIndexOf(pos, min, cellSize)));\n}\n\nvec3 positionOf(ivec3 idx, vec3 min, float cellSize) {\n    return vec3(idx)*cellSize + min;\n}\n\nvec4 gridInterpolate(sampler2D grid, vec3 pos, vec3 min, vec3 offset, ivec3 count, int texLength, float cellSize) {\n    \n    vec3 fIdx = fractionalIndexOf(pos, min, cellSize) + offset;\n    fIdx = clamp(fIdx, vec3(0,0,0), fIdx);\n    vec3 l = clamp(floor(fIdx), vec3(0,0,0), vec3(count - 1));\n    vec3 U = clamp(ceil(fIdx), vec3(0,0,0), vec3(count - 1));\n\n    vec4 lll = gridAt(grid, ivec3(l.x, l.y, l.z), count, texLength);\n    vec4 llU = gridAt(grid, ivec3(l.x, l.y, U.z), count, texLength);\n    vec4 lUl = gridAt(grid, ivec3(l.x, U.y, l.z), count, texLength);\n    vec4 lUU = gridAt(grid, ivec3(l.x, U.y, U.z), count, texLength);\n    vec4 Ull = gridAt(grid, ivec3(U.x, l.y, l.z), count, texLength);\n    vec4 UlU = gridAt(grid, ivec3(U.x, l.y, U.z), count, texLength);\n    vec4 UUl = gridAt(grid, ivec3(U.x, U.y, l.z), count, texLength);\n    vec4 UUU = gridAt(grid, ivec3(U.x, U.y, U.z), count, texLength);\n\n    vec4 k1 = l.z == U.z ? lll : (U.z - fIdx.z) * lll + (fIdx.z - l.z) * llU;\n    vec4 k2 = l.z == U.z ? lUl : (U.z - fIdx.z) * lUl + (fIdx.z - l.z) * lUU;\n    vec4 k3 = l.z == U.z ? Ull : (U.z - fIdx.z) * Ull + (fIdx.z - l.z) * UlU;\n    vec4 k4 = l.z == U.z ? UUl : (U.z - fIdx.z) * UUl + (fIdx.z - l.z) * UUU;\n\n    vec4 j1 = l.y == U.y ? k1 : (U.y - fIdx.y) * k1 + (fIdx.y - l.y) * k2;\n    vec4 j2 = l.y == U.y ? k3 : (U.y - fIdx.y) * k3 + (fIdx.y - l.y) * k4;\n\n    return l.x == U.x ? j1 : (U.x - fIdx.x) * j1 + (fIdx.x - l.x) * j2;\n}\n\nfloat gridComponentInterpolate(sampler2D grid, vec3 pos, vec3 min, vec3 offset, ivec3 count, int texLength, float cellSize, int c) {\n    \n    vec3 fIdx = fractionalIndexOf(pos, min, cellSize) + offset;\n    fIdx = clamp(fIdx, vec3(0,0,0), fIdx);\n    vec3 l = clamp(floor(fIdx), vec3(0,0,0), vec3(count - 1));\n    vec3 U = clamp(ceil(fIdx), vec3(0,0,0), vec3(count - 1));\n\n    float lll = gridComponentAt(grid, ivec3(l.x, l.y, l.z), count, texLength, c);\n    float llU = gridComponentAt(grid, ivec3(l.x, l.y, U.z), count, texLength, c);\n    float lUl = gridComponentAt(grid, ivec3(l.x, U.y, l.z), count, texLength, c);\n    float lUU = gridComponentAt(grid, ivec3(l.x, U.y, U.z), count, texLength, c);\n    float Ull = gridComponentAt(grid, ivec3(U.x, l.y, l.z), count, texLength, c);\n    float UlU = gridComponentAt(grid, ivec3(U.x, l.y, U.z), count, texLength, c);\n    float UUl = gridComponentAt(grid, ivec3(U.x, U.y, l.z), count, texLength, c);\n    float UUU = gridComponentAt(grid, ivec3(U.x, U.y, U.z), count, texLength, c);\n\n    float k1 = l.z == U.z ? lll : (U.z - fIdx.z) * lll + (fIdx.z - l.z) * llU;\n    float k2 = l.z == U.z ? lUl : (U.z - fIdx.z) * lUl + (fIdx.z - l.z) * lUU;\n    float k3 = l.z == U.z ? Ull : (U.z - fIdx.z) * Ull + (fIdx.z - l.z) * UlU;\n    float k4 = l.z == U.z ? UUl : (U.z - fIdx.z) * UUl + (fIdx.z - l.z) * UUU;\n\n    float j1 = l.y == U.y ? k1 : (U.y - fIdx.y) * k1 + (fIdx.y - l.y) * k2;\n    float j2 = l.y == U.y ? k3 : (U.y - fIdx.y) * k3 + (fIdx.y - l.y) * k4;\n\n    return l.x == U.x ? j1 : (U.x - fIdx.x) * j1 + (fIdx.x - l.x) * j2;\n}\n\nvoid main() {\n  gl_PointSize = 1.0;\n\n  int id = int(v_id);\n\n  ivec3 idx = toXYZ(id, u_count);\n\n  vec4 texVal = texture2D(u_pcg, XYZtoUV(idx, u_texLength, u_count));\n\n  keep = 1.0;\n  // val = vec4(vec3(texVal[1]), 1);\n  // val = vec4(2);\n  texVal[0] = texVal[2] * texVal[3];\n  val = texVal;\n\n  if (!checkIdx(idx, u_count-1)) val = vec4(0);\n\n  gl_Position = vec4(0,0,0,1);\n}"
-
-/***/ },
-/* 51 */
-/***/ function(module, exports) {
-
-	module.exports = "\nprecision highp float;\n\nuniform sampler2D u_pcg;\nuniform sampler2D u_const;\nuniform int u_texLength;\nuniform ivec3 u_count;\nuniform float u_alpha;\n\nvarying vec2 f_uv;\n\nivec3 toXYZ(int idx, ivec3 count) {\n    int z = idx / (count.x * count.y);\n    int y = (idx - z * (count.x * count.y)) / count.x;\n    int x = idx - y * count.x - z * (count.x * count.y);\n\n    return ivec3(x,y,z);\n}\n\nint toFlat(ivec3 idx, ivec3 count) {\n    return idx.x + idx.y * count.x + idx.z * count.x * count.y;\n}\n\nivec3 UVtoXYZ(vec2 uv, int texLength, ivec3 count) {\n    ivec2 pIdx = ivec2(floor(float(texLength) * uv));\n    int idx = pIdx.x + pIdx.y * texLength;\n    return toXYZ(idx, count);\n}\n\nvec2 XYZtoUV(ivec3 idx, int texLength, ivec3 count) {\n    int i = toFlat(idx, count);\n    int v = i / texLength;\n    int u = i - v * texLength;\n    return (vec2(u, v) + 0.01) / float(texLength);\n}\n\nvec4 gridAt(sampler2D grid, ivec3 idx, ivec3 count, int texLength) {\n    vec2 uv = XYZtoUV(idx, texLength, count);\n    \n    return texture2D(grid, uv);\n}\n\nfloat gridComponentAt(sampler2D grid, ivec3 idx, ivec3 count, int texLength, int c) {\n    vec2 uv = XYZtoUV(idx, texLength, count);\n    \n    if (c == 0) return texture2D(grid, uv)[0];\n    if (c == 1) return texture2D(grid, uv)[1];\n    if (c == 2) return texture2D(grid, uv)[2];\n    if (c == 3) return texture2D(grid, uv)[3];\n    return 0.0;\n}\n\nbool checkIdx(ivec3 idx, ivec3 count) {\n    return all(greaterThanEqual(idx, ivec3(0,0,0))) && all(lessThan(idx, count));\n}\n\nivec3 clampIdx(ivec3 idx, ivec3 low, ivec3 high) {\n    return ivec3(clamp(vec3(idx), vec3(low), vec3(high)));\n}\n\nvec3 fractionalIndexOf(vec3 pos, vec3 min, float cellSize) {\n    return (pos - min) / cellSize;\n}\n\nivec3 indexOf(vec3 pos, vec3 min, float cellSize) {\n    return ivec3(floor(fractionalIndexOf(pos, min, cellSize)));\n}\n\nvec3 positionOf(ivec3 idx, vec3 min, float cellSize) {\n    return vec3(idx)*cellSize + min;\n}\n\nvec4 gridInterpolate(sampler2D grid, vec3 pos, vec3 min, vec3 offset, ivec3 count, int texLength, float cellSize) {\n    \n    vec3 fIdx = fractionalIndexOf(pos, min, cellSize) + offset;\n    fIdx = clamp(fIdx, vec3(0,0,0), fIdx);\n    vec3 l = clamp(floor(fIdx), vec3(0,0,0), vec3(count - 1));\n    vec3 U = clamp(ceil(fIdx), vec3(0,0,0), vec3(count - 1));\n\n    vec4 lll = gridAt(grid, ivec3(l.x, l.y, l.z), count, texLength);\n    vec4 llU = gridAt(grid, ivec3(l.x, l.y, U.z), count, texLength);\n    vec4 lUl = gridAt(grid, ivec3(l.x, U.y, l.z), count, texLength);\n    vec4 lUU = gridAt(grid, ivec3(l.x, U.y, U.z), count, texLength);\n    vec4 Ull = gridAt(grid, ivec3(U.x, l.y, l.z), count, texLength);\n    vec4 UlU = gridAt(grid, ivec3(U.x, l.y, U.z), count, texLength);\n    vec4 UUl = gridAt(grid, ivec3(U.x, U.y, l.z), count, texLength);\n    vec4 UUU = gridAt(grid, ivec3(U.x, U.y, U.z), count, texLength);\n\n    vec4 k1 = l.z == U.z ? lll : (U.z - fIdx.z) * lll + (fIdx.z - l.z) * llU;\n    vec4 k2 = l.z == U.z ? lUl : (U.z - fIdx.z) * lUl + (fIdx.z - l.z) * lUU;\n    vec4 k3 = l.z == U.z ? Ull : (U.z - fIdx.z) * Ull + (fIdx.z - l.z) * UlU;\n    vec4 k4 = l.z == U.z ? UUl : (U.z - fIdx.z) * UUl + (fIdx.z - l.z) * UUU;\n\n    vec4 j1 = l.y == U.y ? k1 : (U.y - fIdx.y) * k1 + (fIdx.y - l.y) * k2;\n    vec4 j2 = l.y == U.y ? k3 : (U.y - fIdx.y) * k3 + (fIdx.y - l.y) * k4;\n\n    return l.x == U.x ? j1 : (U.x - fIdx.x) * j1 + (fIdx.x - l.x) * j2;\n}\n\nfloat gridComponentInterpolate(sampler2D grid, vec3 pos, vec3 min, vec3 offset, ivec3 count, int texLength, float cellSize, int c) {\n    \n    vec3 fIdx = fractionalIndexOf(pos, min, cellSize) + offset;\n    fIdx = clamp(fIdx, vec3(0,0,0), fIdx);\n    vec3 l = clamp(floor(fIdx), vec3(0,0,0), vec3(count - 1));\n    vec3 U = clamp(ceil(fIdx), vec3(0,0,0), vec3(count - 1));\n\n    float lll = gridComponentAt(grid, ivec3(l.x, l.y, l.z), count, texLength, c);\n    float llU = gridComponentAt(grid, ivec3(l.x, l.y, U.z), count, texLength, c);\n    float lUl = gridComponentAt(grid, ivec3(l.x, U.y, l.z), count, texLength, c);\n    float lUU = gridComponentAt(grid, ivec3(l.x, U.y, U.z), count, texLength, c);\n    float Ull = gridComponentAt(grid, ivec3(U.x, l.y, l.z), count, texLength, c);\n    float UlU = gridComponentAt(grid, ivec3(U.x, l.y, U.z), count, texLength, c);\n    float UUl = gridComponentAt(grid, ivec3(U.x, U.y, l.z), count, texLength, c);\n    float UUU = gridComponentAt(grid, ivec3(U.x, U.y, U.z), count, texLength, c);\n\n    float k1 = l.z == U.z ? lll : (U.z - fIdx.z) * lll + (fIdx.z - l.z) * llU;\n    float k2 = l.z == U.z ? lUl : (U.z - fIdx.z) * lUl + (fIdx.z - l.z) * lUU;\n    float k3 = l.z == U.z ? Ull : (U.z - fIdx.z) * Ull + (fIdx.z - l.z) * UlU;\n    float k4 = l.z == U.z ? UUl : (U.z - fIdx.z) * UUl + (fIdx.z - l.z) * UUU;\n\n    float j1 = l.y == U.y ? k1 : (U.y - fIdx.y) * k1 + (fIdx.y - l.y) * k2;\n    float j2 = l.y == U.y ? k3 : (U.y - fIdx.y) * k3 + (fIdx.y - l.y) * k4;\n\n    return l.x == U.x ? j1 : (U.x - fIdx.x) * j1 + (fIdx.x - l.x) * j2;\n}\n\nvoid main() {\n  vec4 curr = texture2D(u_pcg, f_uv);\n\n  float sigma = texture2D(u_const, vec2(0,0))[0];\n  float zdots = texture2D(u_const, vec2(1,0))[0];\n  float alpha = sigma / zdots;\n\n  if (((zdots <= 0.0 || 0.0 <= zdots) ? false : true)) alpha = 0.0;\n  if (zdots == 0.0) alpha = 0.0;\n\n  curr[0] += alpha*curr[3];\n  curr[1] -= alpha*curr[2];\n\n  // curr[0] += u_alpha*curr[3];\n  // curr[1] -= u_alpha*curr[2];\n\n  gl_FragColor = curr;\n}"
-
-/***/ },
-/* 52 */
-/***/ function(module, exports) {
-
-	module.exports = "\nprecision highp float;\n\nuniform sampler2D u_A;\nuniform sampler2D u_types;\nuniform sampler2D u_pcg;\nuniform sampler2D u_div;\nuniform ivec3 u_count;\nuniform int u_texLength;\nuniform float u_scale;\n\nvarying vec2 f_uv;\n\nivec3 toXYZ(int idx, ivec3 count) {\n    int z = idx / (count.x * count.y);\n    int y = (idx - z * (count.x * count.y)) / count.x;\n    int x = idx - y * count.x - z * (count.x * count.y);\n\n    return ivec3(x,y,z);\n}\n\nint toFlat(ivec3 idx, ivec3 count) {\n    return idx.x + idx.y * count.x + idx.z * count.x * count.y;\n}\n\nivec3 UVtoXYZ(vec2 uv, int texLength, ivec3 count) {\n    ivec2 pIdx = ivec2(floor(float(texLength) * uv));\n    int idx = pIdx.x + pIdx.y * texLength;\n    return toXYZ(idx, count);\n}\n\nvec2 XYZtoUV(ivec3 idx, int texLength, ivec3 count) {\n    int i = toFlat(idx, count);\n    int v = i / texLength;\n    int u = i - v * texLength;\n    return (vec2(u, v) + 0.01) / float(texLength);\n}\n\nvec4 gridAt(sampler2D grid, ivec3 idx, ivec3 count, int texLength) {\n    vec2 uv = XYZtoUV(idx, texLength, count);\n    \n    return texture2D(grid, uv);\n}\n\nfloat gridComponentAt(sampler2D grid, ivec3 idx, ivec3 count, int texLength, int c) {\n    vec2 uv = XYZtoUV(idx, texLength, count);\n    \n    if (c == 0) return texture2D(grid, uv)[0];\n    if (c == 1) return texture2D(grid, uv)[1];\n    if (c == 2) return texture2D(grid, uv)[2];\n    if (c == 3) return texture2D(grid, uv)[3];\n    return 0.0;\n}\n\nbool checkIdx(ivec3 idx, ivec3 count) {\n    return all(greaterThanEqual(idx, ivec3(0,0,0))) && all(lessThan(idx, count));\n}\n\nivec3 clampIdx(ivec3 idx, ivec3 low, ivec3 high) {\n    return ivec3(clamp(vec3(idx), vec3(low), vec3(high)));\n}\n\nvec3 fractionalIndexOf(vec3 pos, vec3 min, float cellSize) {\n    return (pos - min) / cellSize;\n}\n\nivec3 indexOf(vec3 pos, vec3 min, float cellSize) {\n    return ivec3(floor(fractionalIndexOf(pos, min, cellSize)));\n}\n\nvec3 positionOf(ivec3 idx, vec3 min, float cellSize) {\n    return vec3(idx)*cellSize + min;\n}\n\nvec4 gridInterpolate(sampler2D grid, vec3 pos, vec3 min, vec3 offset, ivec3 count, int texLength, float cellSize) {\n    \n    vec3 fIdx = fractionalIndexOf(pos, min, cellSize) + offset;\n    fIdx = clamp(fIdx, vec3(0,0,0), fIdx);\n    vec3 l = clamp(floor(fIdx), vec3(0,0,0), vec3(count - 1));\n    vec3 U = clamp(ceil(fIdx), vec3(0,0,0), vec3(count - 1));\n\n    vec4 lll = gridAt(grid, ivec3(l.x, l.y, l.z), count, texLength);\n    vec4 llU = gridAt(grid, ivec3(l.x, l.y, U.z), count, texLength);\n    vec4 lUl = gridAt(grid, ivec3(l.x, U.y, l.z), count, texLength);\n    vec4 lUU = gridAt(grid, ivec3(l.x, U.y, U.z), count, texLength);\n    vec4 Ull = gridAt(grid, ivec3(U.x, l.y, l.z), count, texLength);\n    vec4 UlU = gridAt(grid, ivec3(U.x, l.y, U.z), count, texLength);\n    vec4 UUl = gridAt(grid, ivec3(U.x, U.y, l.z), count, texLength);\n    vec4 UUU = gridAt(grid, ivec3(U.x, U.y, U.z), count, texLength);\n\n    vec4 k1 = l.z == U.z ? lll : (U.z - fIdx.z) * lll + (fIdx.z - l.z) * llU;\n    vec4 k2 = l.z == U.z ? lUl : (U.z - fIdx.z) * lUl + (fIdx.z - l.z) * lUU;\n    vec4 k3 = l.z == U.z ? Ull : (U.z - fIdx.z) * Ull + (fIdx.z - l.z) * UlU;\n    vec4 k4 = l.z == U.z ? UUl : (U.z - fIdx.z) * UUl + (fIdx.z - l.z) * UUU;\n\n    vec4 j1 = l.y == U.y ? k1 : (U.y - fIdx.y) * k1 + (fIdx.y - l.y) * k2;\n    vec4 j2 = l.y == U.y ? k3 : (U.y - fIdx.y) * k3 + (fIdx.y - l.y) * k4;\n\n    return l.x == U.x ? j1 : (U.x - fIdx.x) * j1 + (fIdx.x - l.x) * j2;\n}\n\nfloat gridComponentInterpolate(sampler2D grid, vec3 pos, vec3 min, vec3 offset, ivec3 count, int texLength, float cellSize, int c) {\n    \n    vec3 fIdx = fractionalIndexOf(pos, min, cellSize) + offset;\n    fIdx = clamp(fIdx, vec3(0,0,0), fIdx);\n    vec3 l = clamp(floor(fIdx), vec3(0,0,0), vec3(count - 1));\n    vec3 U = clamp(ceil(fIdx), vec3(0,0,0), vec3(count - 1));\n\n    float lll = gridComponentAt(grid, ivec3(l.x, l.y, l.z), count, texLength, c);\n    float llU = gridComponentAt(grid, ivec3(l.x, l.y, U.z), count, texLength, c);\n    float lUl = gridComponentAt(grid, ivec3(l.x, U.y, l.z), count, texLength, c);\n    float lUU = gridComponentAt(grid, ivec3(l.x, U.y, U.z), count, texLength, c);\n    float Ull = gridComponentAt(grid, ivec3(U.x, l.y, l.z), count, texLength, c);\n    float UlU = gridComponentAt(grid, ivec3(U.x, l.y, U.z), count, texLength, c);\n    float UUl = gridComponentAt(grid, ivec3(U.x, U.y, l.z), count, texLength, c);\n    float UUU = gridComponentAt(grid, ivec3(U.x, U.y, U.z), count, texLength, c);\n\n    float k1 = l.z == U.z ? lll : (U.z - fIdx.z) * lll + (fIdx.z - l.z) * llU;\n    float k2 = l.z == U.z ? lUl : (U.z - fIdx.z) * lUl + (fIdx.z - l.z) * lUU;\n    float k3 = l.z == U.z ? Ull : (U.z - fIdx.z) * Ull + (fIdx.z - l.z) * UlU;\n    float k4 = l.z == U.z ? UUl : (U.z - fIdx.z) * UUl + (fIdx.z - l.z) * UUU;\n\n    float j1 = l.y == U.y ? k1 : (U.y - fIdx.y) * k1 + (fIdx.y - l.y) * k2;\n    float j2 = l.y == U.y ? k3 : (U.y - fIdx.y) * k3 + (fIdx.y - l.y) * k4;\n\n    return l.x == U.x ? j1 : (U.x - fIdx.x) * j1 + (fIdx.x - l.x) * j2;\n}\n\n#define GET(grid, uv, c) (texture2D(grid, uv)[c])\n#define Aplusi(uv) GET(u_A, uv, 0)\n#define Aplusj(uv) GET(u_A, uv, 1)\n#define Aplusk(uv) GET(u_A, uv, 2)\n#define Adiag(uv) GET(u_A, uv, 3)\n\nvoid main() {\n  ivec3 idx = UVtoXYZ(f_uv, u_texLength, u_count);\n  if (!checkIdx(idx, u_count - 1)) discard;\n  vec4 curr = texture2D(u_pcg, f_uv);\n\n  ivec3 mIi = idx - ivec3(1,0,0);\n  ivec3 mJi = idx - ivec3(0,1,0);\n  ivec3 mKi = idx - ivec3(0,0,1);\n  ivec3 pIi = idx + ivec3(1,0,0);\n  ivec3 pJi = idx + ivec3(0,1,0);\n  ivec3 pKi = idx + ivec3(0,0,1);\n\n  vec2 mI = XYZtoUV(mIi, u_texLength, u_count);\n  vec2 mJ = XYZtoUV(mJi, u_texLength, u_count);\n  vec2 mK = XYZtoUV(mKi, u_texLength, u_count);\n  vec2 pI = XYZtoUV(pIi, u_texLength, u_count);\n  vec2 pJ = XYZtoUV(pJi, u_texLength, u_count);\n  vec2 pK = XYZtoUV(pKi, u_texLength, u_count);\n\n  float val = 0.0;\n  if (checkIdx(mIi, u_count - 1)) {\n    val += Aplusi(mI) * GET(u_pcg, mI, 0);\n  }\n  if (checkIdx(mJi, u_count - 1)) {\n    val += Aplusj(mJ) * GET(u_pcg, mJ, 0);\n  }\n  if (checkIdx(mKi, u_count - 1)) {\n    val += Aplusk(mK) * GET(u_pcg, mK, 0);\n  }\n  val += Adiag(f_uv) * GET(u_pcg, f_uv, 0);\n  if (checkIdx(pIi, u_count - 1)) {\n    val += Aplusi(f_uv) * GET(u_pcg, pI, 0);\n  }\n  if (checkIdx(pJi, u_count - 1)) {\n    val += Aplusj(f_uv) * GET(u_pcg, pJ, 0);\n  }\n  if (checkIdx(pKi, u_count - 1)) {\n    val += Aplusk(f_uv) * GET(u_pcg, pK, 0);\n  }\n\n  curr[1] = GET(u_div, f_uv, 1) - u_scale * val;\n  gl_FragColor = curr;\n}"
-
-/***/ },
-/* 53 */
-/***/ function(module, exports) {
-
-	module.exports = "\nprecision highp float;\n\nuniform sampler2D u_pcg;\nuniform sampler2D u_const;\nuniform int u_texLength;\nuniform ivec3 u_count;\nuniform float u_beta;\n\nvarying vec2 f_uv;\n\nivec3 toXYZ(int idx, ivec3 count) {\n    int z = idx / (count.x * count.y);\n    int y = (idx - z * (count.x * count.y)) / count.x;\n    int x = idx - y * count.x - z * (count.x * count.y);\n\n    return ivec3(x,y,z);\n}\n\nint toFlat(ivec3 idx, ivec3 count) {\n    return idx.x + idx.y * count.x + idx.z * count.x * count.y;\n}\n\nivec3 UVtoXYZ(vec2 uv, int texLength, ivec3 count) {\n    ivec2 pIdx = ivec2(floor(float(texLength) * uv));\n    int idx = pIdx.x + pIdx.y * texLength;\n    return toXYZ(idx, count);\n}\n\nvec2 XYZtoUV(ivec3 idx, int texLength, ivec3 count) {\n    int i = toFlat(idx, count);\n    int v = i / texLength;\n    int u = i - v * texLength;\n    return (vec2(u, v) + 0.01) / float(texLength);\n}\n\nvec4 gridAt(sampler2D grid, ivec3 idx, ivec3 count, int texLength) {\n    vec2 uv = XYZtoUV(idx, texLength, count);\n    \n    return texture2D(grid, uv);\n}\n\nfloat gridComponentAt(sampler2D grid, ivec3 idx, ivec3 count, int texLength, int c) {\n    vec2 uv = XYZtoUV(idx, texLength, count);\n    \n    if (c == 0) return texture2D(grid, uv)[0];\n    if (c == 1) return texture2D(grid, uv)[1];\n    if (c == 2) return texture2D(grid, uv)[2];\n    if (c == 3) return texture2D(grid, uv)[3];\n    return 0.0;\n}\n\nbool checkIdx(ivec3 idx, ivec3 count) {\n    return all(greaterThanEqual(idx, ivec3(0,0,0))) && all(lessThan(idx, count));\n}\n\nivec3 clampIdx(ivec3 idx, ivec3 low, ivec3 high) {\n    return ivec3(clamp(vec3(idx), vec3(low), vec3(high)));\n}\n\nvec3 fractionalIndexOf(vec3 pos, vec3 min, float cellSize) {\n    return (pos - min) / cellSize;\n}\n\nivec3 indexOf(vec3 pos, vec3 min, float cellSize) {\n    return ivec3(floor(fractionalIndexOf(pos, min, cellSize)));\n}\n\nvec3 positionOf(ivec3 idx, vec3 min, float cellSize) {\n    return vec3(idx)*cellSize + min;\n}\n\nvec4 gridInterpolate(sampler2D grid, vec3 pos, vec3 min, vec3 offset, ivec3 count, int texLength, float cellSize) {\n    \n    vec3 fIdx = fractionalIndexOf(pos, min, cellSize) + offset;\n    fIdx = clamp(fIdx, vec3(0,0,0), fIdx);\n    vec3 l = clamp(floor(fIdx), vec3(0,0,0), vec3(count - 1));\n    vec3 U = clamp(ceil(fIdx), vec3(0,0,0), vec3(count - 1));\n\n    vec4 lll = gridAt(grid, ivec3(l.x, l.y, l.z), count, texLength);\n    vec4 llU = gridAt(grid, ivec3(l.x, l.y, U.z), count, texLength);\n    vec4 lUl = gridAt(grid, ivec3(l.x, U.y, l.z), count, texLength);\n    vec4 lUU = gridAt(grid, ivec3(l.x, U.y, U.z), count, texLength);\n    vec4 Ull = gridAt(grid, ivec3(U.x, l.y, l.z), count, texLength);\n    vec4 UlU = gridAt(grid, ivec3(U.x, l.y, U.z), count, texLength);\n    vec4 UUl = gridAt(grid, ivec3(U.x, U.y, l.z), count, texLength);\n    vec4 UUU = gridAt(grid, ivec3(U.x, U.y, U.z), count, texLength);\n\n    vec4 k1 = l.z == U.z ? lll : (U.z - fIdx.z) * lll + (fIdx.z - l.z) * llU;\n    vec4 k2 = l.z == U.z ? lUl : (U.z - fIdx.z) * lUl + (fIdx.z - l.z) * lUU;\n    vec4 k3 = l.z == U.z ? Ull : (U.z - fIdx.z) * Ull + (fIdx.z - l.z) * UlU;\n    vec4 k4 = l.z == U.z ? UUl : (U.z - fIdx.z) * UUl + (fIdx.z - l.z) * UUU;\n\n    vec4 j1 = l.y == U.y ? k1 : (U.y - fIdx.y) * k1 + (fIdx.y - l.y) * k2;\n    vec4 j2 = l.y == U.y ? k3 : (U.y - fIdx.y) * k3 + (fIdx.y - l.y) * k4;\n\n    return l.x == U.x ? j1 : (U.x - fIdx.x) * j1 + (fIdx.x - l.x) * j2;\n}\n\nfloat gridComponentInterpolate(sampler2D grid, vec3 pos, vec3 min, vec3 offset, ivec3 count, int texLength, float cellSize, int c) {\n    \n    vec3 fIdx = fractionalIndexOf(pos, min, cellSize) + offset;\n    fIdx = clamp(fIdx, vec3(0,0,0), fIdx);\n    vec3 l = clamp(floor(fIdx), vec3(0,0,0), vec3(count - 1));\n    vec3 U = clamp(ceil(fIdx), vec3(0,0,0), vec3(count - 1));\n\n    float lll = gridComponentAt(grid, ivec3(l.x, l.y, l.z), count, texLength, c);\n    float llU = gridComponentAt(grid, ivec3(l.x, l.y, U.z), count, texLength, c);\n    float lUl = gridComponentAt(grid, ivec3(l.x, U.y, l.z), count, texLength, c);\n    float lUU = gridComponentAt(grid, ivec3(l.x, U.y, U.z), count, texLength, c);\n    float Ull = gridComponentAt(grid, ivec3(U.x, l.y, l.z), count, texLength, c);\n    float UlU = gridComponentAt(grid, ivec3(U.x, l.y, U.z), count, texLength, c);\n    float UUl = gridComponentAt(grid, ivec3(U.x, U.y, l.z), count, texLength, c);\n    float UUU = gridComponentAt(grid, ivec3(U.x, U.y, U.z), count, texLength, c);\n\n    float k1 = l.z == U.z ? lll : (U.z - fIdx.z) * lll + (fIdx.z - l.z) * llU;\n    float k2 = l.z == U.z ? lUl : (U.z - fIdx.z) * lUl + (fIdx.z - l.z) * lUU;\n    float k3 = l.z == U.z ? Ull : (U.z - fIdx.z) * Ull + (fIdx.z - l.z) * UlU;\n    float k4 = l.z == U.z ? UUl : (U.z - fIdx.z) * UUl + (fIdx.z - l.z) * UUU;\n\n    float j1 = l.y == U.y ? k1 : (U.y - fIdx.y) * k1 + (fIdx.y - l.y) * k2;\n    float j2 = l.y == U.y ? k3 : (U.y - fIdx.y) * k3 + (fIdx.y - l.y) * k4;\n\n    return l.x == U.x ? j1 : (U.x - fIdx.x) * j1 + (fIdx.x - l.x) * j2;\n}\n\nvoid main() {\n  vec4 curr = texture2D(u_pcg, f_uv);\n\n  float sigmanew = texture2D(u_const, vec2(0,1))[0];\n  float sigma = texture2D(u_const, vec2(0,0))[0];\n  float beta = sigmanew / sigma;\n\n  if (((sigma <= 0.0 || 0.0 <= sigma) ? false : true)) beta = 0.0;\n  if (sigma == 0.0) beta = 0.0;\n\n  curr[3] = curr[2] + beta*curr[3];\n  // curr[3] = curr[2] + u_beta*curr[3];\n\n  gl_FragColor = curr;\n}"
-
-/***/ },
-/* 54 */
-/***/ function(module, exports) {
-
-	module.exports = "\nprecision highp float;\n\nuniform sampler2D u_grid;\nuniform sampler2D u_types;\nuniform sampler2D u_pcg;\n\nuniform float u_scale;\nuniform int u_texLength;\nuniform ivec3 u_count;\n\nvarying vec2 f_uv;\n\nivec3 toXYZ(int idx, ivec3 count) {\n    int z = idx / (count.x * count.y);\n    int y = (idx - z * (count.x * count.y)) / count.x;\n    int x = idx - y * count.x - z * (count.x * count.y);\n\n    return ivec3(x,y,z);\n}\n\nint toFlat(ivec3 idx, ivec3 count) {\n    return idx.x + idx.y * count.x + idx.z * count.x * count.y;\n}\n\nivec3 UVtoXYZ(vec2 uv, int texLength, ivec3 count) {\n    ivec2 pIdx = ivec2(floor(float(texLength) * uv));\n    int idx = pIdx.x + pIdx.y * texLength;\n    return toXYZ(idx, count);\n}\n\nvec2 XYZtoUV(ivec3 idx, int texLength, ivec3 count) {\n    int i = toFlat(idx, count);\n    int v = i / texLength;\n    int u = i - v * texLength;\n    return (vec2(u, v) + 0.01) / float(texLength);\n}\n\nvec4 gridAt(sampler2D grid, ivec3 idx, ivec3 count, int texLength) {\n    vec2 uv = XYZtoUV(idx, texLength, count);\n    \n    return texture2D(grid, uv);\n}\n\nfloat gridComponentAt(sampler2D grid, ivec3 idx, ivec3 count, int texLength, int c) {\n    vec2 uv = XYZtoUV(idx, texLength, count);\n    \n    if (c == 0) return texture2D(grid, uv)[0];\n    if (c == 1) return texture2D(grid, uv)[1];\n    if (c == 2) return texture2D(grid, uv)[2];\n    if (c == 3) return texture2D(grid, uv)[3];\n    return 0.0;\n}\n\nbool checkIdx(ivec3 idx, ivec3 count) {\n    return all(greaterThanEqual(idx, ivec3(0,0,0))) && all(lessThan(idx, count));\n}\n\nivec3 clampIdx(ivec3 idx, ivec3 low, ivec3 high) {\n    return ivec3(clamp(vec3(idx), vec3(low), vec3(high)));\n}\n\nvec3 fractionalIndexOf(vec3 pos, vec3 min, float cellSize) {\n    return (pos - min) / cellSize;\n}\n\nivec3 indexOf(vec3 pos, vec3 min, float cellSize) {\n    return ivec3(floor(fractionalIndexOf(pos, min, cellSize)));\n}\n\nvec3 positionOf(ivec3 idx, vec3 min, float cellSize) {\n    return vec3(idx)*cellSize + min;\n}\n\nvec4 gridInterpolate(sampler2D grid, vec3 pos, vec3 min, vec3 offset, ivec3 count, int texLength, float cellSize) {\n    \n    vec3 fIdx = fractionalIndexOf(pos, min, cellSize) + offset;\n    fIdx = clamp(fIdx, vec3(0,0,0), fIdx);\n    vec3 l = clamp(floor(fIdx), vec3(0,0,0), vec3(count - 1));\n    vec3 U = clamp(ceil(fIdx), vec3(0,0,0), vec3(count - 1));\n\n    vec4 lll = gridAt(grid, ivec3(l.x, l.y, l.z), count, texLength);\n    vec4 llU = gridAt(grid, ivec3(l.x, l.y, U.z), count, texLength);\n    vec4 lUl = gridAt(grid, ivec3(l.x, U.y, l.z), count, texLength);\n    vec4 lUU = gridAt(grid, ivec3(l.x, U.y, U.z), count, texLength);\n    vec4 Ull = gridAt(grid, ivec3(U.x, l.y, l.z), count, texLength);\n    vec4 UlU = gridAt(grid, ivec3(U.x, l.y, U.z), count, texLength);\n    vec4 UUl = gridAt(grid, ivec3(U.x, U.y, l.z), count, texLength);\n    vec4 UUU = gridAt(grid, ivec3(U.x, U.y, U.z), count, texLength);\n\n    vec4 k1 = l.z == U.z ? lll : (U.z - fIdx.z) * lll + (fIdx.z - l.z) * llU;\n    vec4 k2 = l.z == U.z ? lUl : (U.z - fIdx.z) * lUl + (fIdx.z - l.z) * lUU;\n    vec4 k3 = l.z == U.z ? Ull : (U.z - fIdx.z) * Ull + (fIdx.z - l.z) * UlU;\n    vec4 k4 = l.z == U.z ? UUl : (U.z - fIdx.z) * UUl + (fIdx.z - l.z) * UUU;\n\n    vec4 j1 = l.y == U.y ? k1 : (U.y - fIdx.y) * k1 + (fIdx.y - l.y) * k2;\n    vec4 j2 = l.y == U.y ? k3 : (U.y - fIdx.y) * k3 + (fIdx.y - l.y) * k4;\n\n    return l.x == U.x ? j1 : (U.x - fIdx.x) * j1 + (fIdx.x - l.x) * j2;\n}\n\nfloat gridComponentInterpolate(sampler2D grid, vec3 pos, vec3 min, vec3 offset, ivec3 count, int texLength, float cellSize, int c) {\n    \n    vec3 fIdx = fractionalIndexOf(pos, min, cellSize) + offset;\n    fIdx = clamp(fIdx, vec3(0,0,0), fIdx);\n    vec3 l = clamp(floor(fIdx), vec3(0,0,0), vec3(count - 1));\n    vec3 U = clamp(ceil(fIdx), vec3(0,0,0), vec3(count - 1));\n\n    float lll = gridComponentAt(grid, ivec3(l.x, l.y, l.z), count, texLength, c);\n    float llU = gridComponentAt(grid, ivec3(l.x, l.y, U.z), count, texLength, c);\n    float lUl = gridComponentAt(grid, ivec3(l.x, U.y, l.z), count, texLength, c);\n    float lUU = gridComponentAt(grid, ivec3(l.x, U.y, U.z), count, texLength, c);\n    float Ull = gridComponentAt(grid, ivec3(U.x, l.y, l.z), count, texLength, c);\n    float UlU = gridComponentAt(grid, ivec3(U.x, l.y, U.z), count, texLength, c);\n    float UUl = gridComponentAt(grid, ivec3(U.x, U.y, l.z), count, texLength, c);\n    float UUU = gridComponentAt(grid, ivec3(U.x, U.y, U.z), count, texLength, c);\n\n    float k1 = l.z == U.z ? lll : (U.z - fIdx.z) * lll + (fIdx.z - l.z) * llU;\n    float k2 = l.z == U.z ? lUl : (U.z - fIdx.z) * lUl + (fIdx.z - l.z) * lUU;\n    float k3 = l.z == U.z ? Ull : (U.z - fIdx.z) * Ull + (fIdx.z - l.z) * UlU;\n    float k4 = l.z == U.z ? UUl : (U.z - fIdx.z) * UUl + (fIdx.z - l.z) * UUU;\n\n    float j1 = l.y == U.y ? k1 : (U.y - fIdx.y) * k1 + (fIdx.y - l.y) * k2;\n    float j2 = l.y == U.y ? k3 : (U.y - fIdx.y) * k3 + (fIdx.y - l.y) * k4;\n\n    return l.x == U.x ? j1 : (U.x - fIdx.x) * j1 + (fIdx.x - l.x) * j2;\n}\n\n#define CELL_TYPE(offset) (checkIdx(idx + offset, u_count - 1) ? int(texture2D(u_types, XYZtoUV(idx + offset, u_texLength, u_count))[0]) : -1)\n\nvoid main() {\n  ivec3 idx = UVtoXYZ(f_uv, u_texLength, u_count);\n\n  vec4 current = texture2D(u_grid, f_uv);\n\n  // if (!checkIdx(idx, u_count - 1)) {\n  //   gl_FragColor = current; \n  //   return;\n  // }\n\n  int leftType = CELL_TYPE(ivec3(-1,0,0));\n  int rightType = CELL_TYPE(ivec3(0,0,0));\n  int downType = CELL_TYPE(ivec3(0,-1,0));\n  int upType = CELL_TYPE(ivec3(0,0,0));\n  int backType = CELL_TYPE(ivec3(0,0,-1));\n  int frontType = CELL_TYPE(ivec3(0,0,0));\n\n  if (leftType == 1 || rightType == 1) {\n    current[0] -= u_scale * (\n      texture2D(u_pcg, XYZtoUV(idx, u_texLength, u_count))[0] -\n      texture2D(u_pcg, XYZtoUV(idx - ivec3(1,0,0), u_texLength, u_count))[0]\n    );\n  }\n\n  if (downType == 1 || upType == 1) {\n    current[1] -= u_scale * (\n      texture2D(u_pcg, XYZtoUV(idx, u_texLength, u_count))[0] -\n      texture2D(u_pcg, XYZtoUV(idx - ivec3(0,1,0), u_texLength, u_count))[0]\n    );\n  }\n\n  if (backType == 1 || frontType == 1) {\n    current[2] -= u_scale * (\n      texture2D(u_pcg, XYZtoUV(idx, u_texLength, u_count))[0] -\n      texture2D(u_pcg, XYZtoUV(idx - ivec3(0,0,1), u_texLength, u_count))[0]\n    );\n  }\n\n  gl_FragColor = current;\n}"
-
-/***/ },
-/* 55 */
-/***/ function(module, exports) {
-
-	module.exports = "\nprecision highp float;\n\nuniform sampler2D u_grid;\nuniform sampler2D u_types;\nuniform int u_texLength;\nuniform float u_cellSize;\nuniform ivec3 u_count;\n\nvarying vec2 f_uv;\n\nivec3 toXYZ(int idx, ivec3 count) {\n    int z = idx / (count.x * count.y);\n    int y = (idx - z * (count.x * count.y)) / count.x;\n    int x = idx - y * count.x - z * (count.x * count.y);\n\n    return ivec3(x,y,z);\n}\n\nint toFlat(ivec3 idx, ivec3 count) {\n    return idx.x + idx.y * count.x + idx.z * count.x * count.y;\n}\n\nivec3 UVtoXYZ(vec2 uv, int texLength, ivec3 count) {\n    ivec2 pIdx = ivec2(floor(float(texLength) * uv));\n    int idx = pIdx.x + pIdx.y * texLength;\n    return toXYZ(idx, count);\n}\n\nvec2 XYZtoUV(ivec3 idx, int texLength, ivec3 count) {\n    int i = toFlat(idx, count);\n    int v = i / texLength;\n    int u = i - v * texLength;\n    return (vec2(u, v) + 0.01) / float(texLength);\n}\n\nvec4 gridAt(sampler2D grid, ivec3 idx, ivec3 count, int texLength) {\n    vec2 uv = XYZtoUV(idx, texLength, count);\n    \n    return texture2D(grid, uv);\n}\n\nfloat gridComponentAt(sampler2D grid, ivec3 idx, ivec3 count, int texLength, int c) {\n    vec2 uv = XYZtoUV(idx, texLength, count);\n    \n    if (c == 0) return texture2D(grid, uv)[0];\n    if (c == 1) return texture2D(grid, uv)[1];\n    if (c == 2) return texture2D(grid, uv)[2];\n    if (c == 3) return texture2D(grid, uv)[3];\n    return 0.0;\n}\n\nbool checkIdx(ivec3 idx, ivec3 count) {\n    return all(greaterThanEqual(idx, ivec3(0,0,0))) && all(lessThan(idx, count));\n}\n\nivec3 clampIdx(ivec3 idx, ivec3 low, ivec3 high) {\n    return ivec3(clamp(vec3(idx), vec3(low), vec3(high)));\n}\n\nvec3 fractionalIndexOf(vec3 pos, vec3 min, float cellSize) {\n    return (pos - min) / cellSize;\n}\n\nivec3 indexOf(vec3 pos, vec3 min, float cellSize) {\n    return ivec3(floor(fractionalIndexOf(pos, min, cellSize)));\n}\n\nvec3 positionOf(ivec3 idx, vec3 min, float cellSize) {\n    return vec3(idx)*cellSize + min;\n}\n\nvec4 gridInterpolate(sampler2D grid, vec3 pos, vec3 min, vec3 offset, ivec3 count, int texLength, float cellSize) {\n    \n    vec3 fIdx = fractionalIndexOf(pos, min, cellSize) + offset;\n    fIdx = clamp(fIdx, vec3(0,0,0), fIdx);\n    vec3 l = clamp(floor(fIdx), vec3(0,0,0), vec3(count - 1));\n    vec3 U = clamp(ceil(fIdx), vec3(0,0,0), vec3(count - 1));\n\n    vec4 lll = gridAt(grid, ivec3(l.x, l.y, l.z), count, texLength);\n    vec4 llU = gridAt(grid, ivec3(l.x, l.y, U.z), count, texLength);\n    vec4 lUl = gridAt(grid, ivec3(l.x, U.y, l.z), count, texLength);\n    vec4 lUU = gridAt(grid, ivec3(l.x, U.y, U.z), count, texLength);\n    vec4 Ull = gridAt(grid, ivec3(U.x, l.y, l.z), count, texLength);\n    vec4 UlU = gridAt(grid, ivec3(U.x, l.y, U.z), count, texLength);\n    vec4 UUl = gridAt(grid, ivec3(U.x, U.y, l.z), count, texLength);\n    vec4 UUU = gridAt(grid, ivec3(U.x, U.y, U.z), count, texLength);\n\n    vec4 k1 = l.z == U.z ? lll : (U.z - fIdx.z) * lll + (fIdx.z - l.z) * llU;\n    vec4 k2 = l.z == U.z ? lUl : (U.z - fIdx.z) * lUl + (fIdx.z - l.z) * lUU;\n    vec4 k3 = l.z == U.z ? Ull : (U.z - fIdx.z) * Ull + (fIdx.z - l.z) * UlU;\n    vec4 k4 = l.z == U.z ? UUl : (U.z - fIdx.z) * UUl + (fIdx.z - l.z) * UUU;\n\n    vec4 j1 = l.y == U.y ? k1 : (U.y - fIdx.y) * k1 + (fIdx.y - l.y) * k2;\n    vec4 j2 = l.y == U.y ? k3 : (U.y - fIdx.y) * k3 + (fIdx.y - l.y) * k4;\n\n    return l.x == U.x ? j1 : (U.x - fIdx.x) * j1 + (fIdx.x - l.x) * j2;\n}\n\nfloat gridComponentInterpolate(sampler2D grid, vec3 pos, vec3 min, vec3 offset, ivec3 count, int texLength, float cellSize, int c) {\n    \n    vec3 fIdx = fractionalIndexOf(pos, min, cellSize) + offset;\n    fIdx = clamp(fIdx, vec3(0,0,0), fIdx);\n    vec3 l = clamp(floor(fIdx), vec3(0,0,0), vec3(count - 1));\n    vec3 U = clamp(ceil(fIdx), vec3(0,0,0), vec3(count - 1));\n\n    float lll = gridComponentAt(grid, ivec3(l.x, l.y, l.z), count, texLength, c);\n    float llU = gridComponentAt(grid, ivec3(l.x, l.y, U.z), count, texLength, c);\n    float lUl = gridComponentAt(grid, ivec3(l.x, U.y, l.z), count, texLength, c);\n    float lUU = gridComponentAt(grid, ivec3(l.x, U.y, U.z), count, texLength, c);\n    float Ull = gridComponentAt(grid, ivec3(U.x, l.y, l.z), count, texLength, c);\n    float UlU = gridComponentAt(grid, ivec3(U.x, l.y, U.z), count, texLength, c);\n    float UUl = gridComponentAt(grid, ivec3(U.x, U.y, l.z), count, texLength, c);\n    float UUU = gridComponentAt(grid, ivec3(U.x, U.y, U.z), count, texLength, c);\n\n    float k1 = l.z == U.z ? lll : (U.z - fIdx.z) * lll + (fIdx.z - l.z) * llU;\n    float k2 = l.z == U.z ? lUl : (U.z - fIdx.z) * lUl + (fIdx.z - l.z) * lUU;\n    float k3 = l.z == U.z ? Ull : (U.z - fIdx.z) * Ull + (fIdx.z - l.z) * UlU;\n    float k4 = l.z == U.z ? UUl : (U.z - fIdx.z) * UUl + (fIdx.z - l.z) * UUU;\n\n    float j1 = l.y == U.y ? k1 : (U.y - fIdx.y) * k1 + (fIdx.y - l.y) * k2;\n    float j2 = l.y == U.y ? k3 : (U.y - fIdx.y) * k3 + (fIdx.y - l.y) * k4;\n\n    return l.x == U.x ? j1 : (U.x - fIdx.x) * j1 + (fIdx.x - l.x) * j2;\n}\n\nvoid main() {\n    ivec3 idx = UVtoXYZ(f_uv, u_texLength, u_count);\n\n    if (!checkIdx(idx, u_count)) {\n        discard;\n    }\n\n    vec4 current = texture2D(u_grid, f_uv);\n\n    ivec3 tCount = u_count - ivec3(1,1,1);\n    ivec3 xCount = u_count - ivec3(0,1,1);\n    ivec3 yCount = u_count - ivec3(1,0,1);\n    ivec3 zCount = u_count - ivec3(1,1,0);\n\n    if (\n        checkIdx(idx, xCount) &&\n        ((checkIdx(idx + ivec3(-1,0,0), tCount) &&\n        gridComponentAt(u_types, idx + ivec3(-1,0,0), u_count, u_texLength, 0) != 1.0) ||\n        (checkIdx(idx, tCount) &&\n        gridComponentAt(u_types, idx, u_count, u_texLength, 0) != 1.0))\n    ) {\n        bool fromU = (checkIdx(idx + ivec3(-1, 1, 0), tCount) && gridComponentAt(u_types, idx + ivec3(-1, 1, 0), u_count, u_texLength, 0) == 1.0) ||\n                     (checkIdx(idx + ivec3( 0, 1, 0), tCount) && gridComponentAt(u_types, idx + ivec3( 0, 1, 0), u_count, u_texLength, 0) == 1.0);\n        bool fromD = (checkIdx(idx + ivec3(-1,-1, 0), tCount) && gridComponentAt(u_types, idx + ivec3(-1,-1, 0), u_count, u_texLength, 0) == 1.0) ||\n                     (checkIdx(idx + ivec3( 0,-1, 0), tCount) && gridComponentAt(u_types, idx + ivec3( 0,-1, 0), u_count, u_texLength, 0) == 1.0);\n        bool fromF = (checkIdx(idx + ivec3(-1, 0, 1), tCount) && gridComponentAt(u_types, idx + ivec3(-1, 0, 1), u_count, u_texLength, 0) == 1.0) ||\n                     (checkIdx(idx + ivec3( 0, 0, 1), tCount) && gridComponentAt(u_types, idx + ivec3( 0, 0, 1), u_count, u_texLength, 0) == 1.0);\n        bool fromB = (checkIdx(idx + ivec3(-1, 0,-1), tCount) && gridComponentAt(u_types, idx + ivec3(-1, 0,-1), u_count, u_texLength, 0) == 1.0) ||\n                     (checkIdx(idx + ivec3( 0, 0,-1), tCount) && gridComponentAt(u_types, idx + ivec3( 0, 0,-1), u_count, u_texLength, 0) == 1.0);\n        float val = 0.0;\n\n        int count = int(fromU) + int(fromD) + int(fromF) + int(fromB);\n        if (fromU) val += gridComponentAt(u_grid, idx + ivec3(0, 1, 0), u_count, u_texLength, 0);\n        if (fromD) val += gridComponentAt(u_grid, idx + ivec3(0,-1, 0), u_count, u_texLength, 0);\n        if (fromF) val += gridComponentAt(u_grid, idx + ivec3(0, 0, 1), u_count, u_texLength, 0);\n        if (fromB) val += gridComponentAt(u_grid, idx + ivec3(0, 0,-1), u_count, u_texLength, 0);\n\n        if (count > 0) {\n            current.x = val / float(count);\n        }\n    }\n\n    if (\n        checkIdx(idx, yCount) &&\n        ((checkIdx(idx + ivec3(0,-1,0), tCount) &&\n        gridComponentAt(u_types, idx + ivec3(0,-1,0), u_count, u_texLength, 0) != 1.0) ||\n        (checkIdx(idx, tCount) &&\n        gridComponentAt(u_types, idx, u_count, u_texLength, 0) != 1.0))\n    ) {\n        bool fromU = (checkIdx(idx + ivec3( 1,-1, 0), tCount) && gridComponentAt(u_types, idx + ivec3( 1,-1, 0), u_count, u_texLength, 0) == 1.0) ||\n                     (checkIdx(idx + ivec3( 1, 0, 0), tCount) && gridComponentAt(u_types, idx + ivec3( 1, 0, 0), u_count, u_texLength, 0) == 1.0);\n        bool fromD = (checkIdx(idx + ivec3(-1,-1, 0), tCount) && gridComponentAt(u_types, idx + ivec3(-1,-1, 0), u_count, u_texLength, 0) == 1.0) ||\n                     (checkIdx(idx + ivec3(-1, 0, 0), tCount) && gridComponentAt(u_types, idx + ivec3(-1, 0, 0), u_count, u_texLength, 0) == 1.0);\n        bool fromF = (checkIdx(idx + ivec3( 0,-1, 1), tCount) && gridComponentAt(u_types, idx + ivec3( 0,-1, 1), u_count, u_texLength, 0) == 1.0) ||\n                     (checkIdx(idx + ivec3( 0, 0, 1), tCount) && gridComponentAt(u_types, idx + ivec3( 0, 0, 1), u_count, u_texLength, 0) == 1.0);\n        bool fromB = (checkIdx(idx + ivec3( 0,-1,-1), tCount) && gridComponentAt(u_types, idx + ivec3( 0,-1,-1), u_count, u_texLength, 0) == 1.0) ||\n                     (checkIdx(idx + ivec3( 0, 0,-1), tCount) && gridComponentAt(u_types, idx + ivec3( 0, 0,-1), u_count, u_texLength, 0) == 1.0);\n        float val = 0.0;\n\n        int count = int(fromU) + int(fromD) + int(fromF) + int(fromB);\n        if (fromU) val += gridComponentAt(u_grid, idx + ivec3( 1, 0, 0), u_count, u_texLength, 1);\n        if (fromD) val += gridComponentAt(u_grid, idx + ivec3(-1, 0, 0), u_count, u_texLength, 1);\n        if (fromF) val += gridComponentAt(u_grid, idx + ivec3( 0, 0, 1), u_count, u_texLength, 1);\n        if (fromB) val += gridComponentAt(u_grid, idx + ivec3( 0, 0,-1), u_count, u_texLength, 1);\n\n        if (count > 0) {\n            current.y = val / float(count);\n        }\n    }\n\n    if (\n        checkIdx(idx, zCount) &&\n        ((checkIdx(idx + ivec3(0,0,-1), tCount) &&\n        gridComponentAt(u_types, idx + ivec3(0,0,-1), u_count, u_texLength, 0) != 1.0) ||\n        (checkIdx(idx, tCount) &&\n        gridComponentAt(u_types, idx, u_count, u_texLength, 0) != 1.0))\n    ) {\n        bool fromU = (checkIdx(idx + ivec3( 1, 0,-1), tCount) && gridComponentAt(u_types, idx + ivec3( 1, 0,-1), u_count, u_texLength, 0) == 1.0) ||\n                     (checkIdx(idx + ivec3( 1, 0, 0), tCount) && gridComponentAt(u_types, idx + ivec3( 1, 0, 0), u_count, u_texLength, 0) == 1.0);\n        bool fromD = (checkIdx(idx + ivec3(-1, 0,-1), tCount) && gridComponentAt(u_types, idx + ivec3(-1, 0,-1), u_count, u_texLength, 0) == 1.0) ||\n                     (checkIdx(idx + ivec3(-1, 0, 0), tCount) && gridComponentAt(u_types, idx + ivec3(-1, 0, 0), u_count, u_texLength, 0) == 1.0);\n        bool fromF = (checkIdx(idx + ivec3( 0, 1,-1), tCount) && gridComponentAt(u_types, idx + ivec3( 0, 1,-1), u_count, u_texLength, 0) == 1.0) ||\n                     (checkIdx(idx + ivec3( 0, 1, 0), tCount) && gridComponentAt(u_types, idx + ivec3( 0, 1, 0), u_count, u_texLength, 0) == 1.0);\n        bool fromB = (checkIdx(idx + ivec3( 0,-1,-1), tCount) && gridComponentAt(u_types, idx + ivec3( 0,-1,-1), u_count, u_texLength, 0) == 1.0) ||\n                     (checkIdx(idx + ivec3( 0,-1, 0), tCount) && gridComponentAt(u_types, idx + ivec3( 0,-1, 0), u_count, u_texLength, 0) == 1.0);\n        float val = 0.0;\n\n        int count = int(fromU) + int(fromD) + int(fromF) + int(fromB);\n        if (fromU) val += gridComponentAt(u_grid, idx + ivec3( 1, 0, 0), u_count, u_texLength, 2);\n        if (fromD) val += gridComponentAt(u_grid, idx + ivec3(-1, 0, 0), u_count, u_texLength, 2);\n        if (fromF) val += gridComponentAt(u_grid, idx + ivec3( 0, 1, 0), u_count, u_texLength, 2);\n        if (fromB) val += gridComponentAt(u_grid, idx + ivec3( 0,-1, 0), u_count, u_texLength, 2);\n\n        if (count > 0) {\n            current.z = val / float(count);\n        }\n    }\n    \n    gl_FragColor = current;\n}"
-
-/***/ },
-/* 56 */
-/***/ function(module, exports) {
-
-	module.exports = "\nattribute float v_id;\nuniform sampler2D u_particles;\nuniform sampler2D u_gA;\nuniform sampler2D u_gOld;\n\nuniform float u_cellSize;\nuniform vec3 u_min;\nuniform ivec3 u_count;\n\nuniform int u_particleTexLength;\nuniform int u_gridTexLength;\n\nuniform float u_t;\nuniform float u_smooth;\n\nvarying vec4 val;\n\n\nivec3 toXYZ(int idx, ivec3 count) {\n    int z = idx / (count.x * count.y);\n    int y = (idx - z * (count.x * count.y)) / count.x;\n    int x = idx - y * count.x - z * (count.x * count.y);\n\n    return ivec3(x,y,z);\n}\n\nint toFlat(ivec3 idx, ivec3 count) {\n    return idx.x + idx.y * count.x + idx.z * count.x * count.y;\n}\n\nivec3 UVtoXYZ(vec2 uv, int texLength, ivec3 count) {\n    ivec2 pIdx = ivec2(floor(float(texLength) * uv));\n    int idx = pIdx.x + pIdx.y * texLength;\n    return toXYZ(idx, count);\n}\n\nvec2 XYZtoUV(ivec3 idx, int texLength, ivec3 count) {\n    int i = toFlat(idx, count);\n    int v = i / texLength;\n    int u = i - v * texLength;\n    return (vec2(u, v) + 0.01) / float(texLength);\n}\n\nvec4 gridAt(sampler2D grid, ivec3 idx, ivec3 count, int texLength) {\n    vec2 uv = XYZtoUV(idx, texLength, count);\n    \n    return texture2D(grid, uv);\n}\n\nfloat gridComponentAt(sampler2D grid, ivec3 idx, ivec3 count, int texLength, int c) {\n    vec2 uv = XYZtoUV(idx, texLength, count);\n    \n    if (c == 0) return texture2D(grid, uv)[0];\n    if (c == 1) return texture2D(grid, uv)[1];\n    if (c == 2) return texture2D(grid, uv)[2];\n    if (c == 3) return texture2D(grid, uv)[3];\n    return 0.0;\n}\n\nbool checkIdx(ivec3 idx, ivec3 count) {\n    return all(greaterThanEqual(idx, ivec3(0,0,0))) && all(lessThan(idx, count));\n}\n\nivec3 clampIdx(ivec3 idx, ivec3 low, ivec3 high) {\n    return ivec3(clamp(vec3(idx), vec3(low), vec3(high)));\n}\n\nvec3 fractionalIndexOf(vec3 pos, vec3 min, float cellSize) {\n    return (pos - min) / cellSize;\n}\n\nivec3 indexOf(vec3 pos, vec3 min, float cellSize) {\n    return ivec3(floor(fractionalIndexOf(pos, min, cellSize)));\n}\n\nvec3 positionOf(ivec3 idx, vec3 min, float cellSize) {\n    return vec3(idx)*cellSize + min;\n}\n\nvec4 gridInterpolate(sampler2D grid, vec3 pos, vec3 min, vec3 offset, ivec3 count, int texLength, float cellSize) {\n    \n    vec3 fIdx = fractionalIndexOf(pos, min, cellSize) + offset;\n    fIdx = clamp(fIdx, vec3(0,0,0), fIdx);\n    vec3 l = clamp(floor(fIdx), vec3(0,0,0), vec3(count - 1));\n    vec3 U = clamp(ceil(fIdx), vec3(0,0,0), vec3(count - 1));\n\n    vec4 lll = gridAt(grid, ivec3(l.x, l.y, l.z), count, texLength);\n    vec4 llU = gridAt(grid, ivec3(l.x, l.y, U.z), count, texLength);\n    vec4 lUl = gridAt(grid, ivec3(l.x, U.y, l.z), count, texLength);\n    vec4 lUU = gridAt(grid, ivec3(l.x, U.y, U.z), count, texLength);\n    vec4 Ull = gridAt(grid, ivec3(U.x, l.y, l.z), count, texLength);\n    vec4 UlU = gridAt(grid, ivec3(U.x, l.y, U.z), count, texLength);\n    vec4 UUl = gridAt(grid, ivec3(U.x, U.y, l.z), count, texLength);\n    vec4 UUU = gridAt(grid, ivec3(U.x, U.y, U.z), count, texLength);\n\n    vec4 k1 = l.z == U.z ? lll : (U.z - fIdx.z) * lll + (fIdx.z - l.z) * llU;\n    vec4 k2 = l.z == U.z ? lUl : (U.z - fIdx.z) * lUl + (fIdx.z - l.z) * lUU;\n    vec4 k3 = l.z == U.z ? Ull : (U.z - fIdx.z) * Ull + (fIdx.z - l.z) * UlU;\n    vec4 k4 = l.z == U.z ? UUl : (U.z - fIdx.z) * UUl + (fIdx.z - l.z) * UUU;\n\n    vec4 j1 = l.y == U.y ? k1 : (U.y - fIdx.y) * k1 + (fIdx.y - l.y) * k2;\n    vec4 j2 = l.y == U.y ? k3 : (U.y - fIdx.y) * k3 + (fIdx.y - l.y) * k4;\n\n    return l.x == U.x ? j1 : (U.x - fIdx.x) * j1 + (fIdx.x - l.x) * j2;\n}\n\nfloat gridComponentInterpolate(sampler2D grid, vec3 pos, vec3 min, vec3 offset, ivec3 count, int texLength, float cellSize, int c) {\n    \n    vec3 fIdx = fractionalIndexOf(pos, min, cellSize) + offset;\n    fIdx = clamp(fIdx, vec3(0,0,0), fIdx);\n    vec3 l = clamp(floor(fIdx), vec3(0,0,0), vec3(count - 1));\n    vec3 U = clamp(ceil(fIdx), vec3(0,0,0), vec3(count - 1));\n\n    float lll = gridComponentAt(grid, ivec3(l.x, l.y, l.z), count, texLength, c);\n    float llU = gridComponentAt(grid, ivec3(l.x, l.y, U.z), count, texLength, c);\n    float lUl = gridComponentAt(grid, ivec3(l.x, U.y, l.z), count, texLength, c);\n    float lUU = gridComponentAt(grid, ivec3(l.x, U.y, U.z), count, texLength, c);\n    float Ull = gridComponentAt(grid, ivec3(U.x, l.y, l.z), count, texLength, c);\n    float UlU = gridComponentAt(grid, ivec3(U.x, l.y, U.z), count, texLength, c);\n    float UUl = gridComponentAt(grid, ivec3(U.x, U.y, l.z), count, texLength, c);\n    float UUU = gridComponentAt(grid, ivec3(U.x, U.y, U.z), count, texLength, c);\n\n    float k1 = l.z == U.z ? lll : (U.z - fIdx.z) * lll + (fIdx.z - l.z) * llU;\n    float k2 = l.z == U.z ? lUl : (U.z - fIdx.z) * lUl + (fIdx.z - l.z) * lUU;\n    float k3 = l.z == U.z ? Ull : (U.z - fIdx.z) * Ull + (fIdx.z - l.z) * UlU;\n    float k4 = l.z == U.z ? UUl : (U.z - fIdx.z) * UUl + (fIdx.z - l.z) * UUU;\n\n    float j1 = l.y == U.y ? k1 : (U.y - fIdx.y) * k1 + (fIdx.y - l.y) * k2;\n    float j2 = l.y == U.y ? k3 : (U.y - fIdx.y) * k3 + (fIdx.y - l.y) * k4;\n\n    return l.x == U.x ? j1 : (U.x - fIdx.x) * j1 + (fIdx.x - l.x) * j2;\n}\n\nvoid main() {\n    int pIdx = (int(v_id) / 2) * 2;\n    int vIdx = pIdx + 1;\n\n    int isPos = int(v_id) - 2*(int(v_id) / 2);\n\n    int pV = pIdx / u_particleTexLength;\n    int pU = pIdx - pV * u_particleTexLength;\n\n    int vV = vIdx / u_particleTexLength;\n    int vU = vIdx - vV * u_particleTexLength;\n\n    vec2 pUV = (vec2(pU, pV) + 0.01) / float(u_particleTexLength);\n    vec2 vUV = (vec2(vU, vV) + 0.01) / float(u_particleTexLength);\n\n    vec4 pos = texture2D(u_particles, pUV);\n    vec4 vel = texture2D(u_particles, vUV);\n\n    if (isPos == 1) {\n        val = pos;\n        gl_Position = vec4(pUV * 2.0 - 1.0, 0.0, 1.0);\n    } else {\n\n        vec3 velA = vec3(\n            gridComponentInterpolate(u_gA, pos.rgb, u_min, -vec3(0,0.5,0.5), u_count, u_gridTexLength, u_cellSize, 0),\n            gridComponentInterpolate(u_gA, pos.rgb, u_min, -vec3(0.5,0,0.5), u_count, u_gridTexLength, u_cellSize, 1),\n            gridComponentInterpolate(u_gA, pos.rgb, u_min, -vec3(0.5,0.5,0), u_count, u_gridTexLength, u_cellSize, 2)\n        );\n        vec3 velB = vec3(\n            gridComponentInterpolate(u_gOld, pos.rgb, u_min, -vec3(0,0.5,0.5), u_count, u_gridTexLength, u_cellSize, 0),\n            gridComponentInterpolate(u_gOld, pos.rgb, u_min, -vec3(0.5,0,0.5), u_count, u_gridTexLength, u_cellSize, 1),\n            gridComponentInterpolate(u_gOld, pos.rgb, u_min, -vec3(0.5,0.5,0), u_count, u_gridTexLength, u_cellSize, 2)\n        );\n\n        // velA = vec3(\n        //     gridComponentInterpolate(u_gA, pos.rgb + velA * u_t * 0.5, u_min, -vec3(0,0.5,0.5), u_count, u_gridTexLength, u_cellSize, 0),\n        //     gridComponentInterpolate(u_gA, pos.rgb + velA * u_t * 0.5, u_min, -vec3(0.5,0,0.5), u_count, u_gridTexLength, u_cellSize, 1),\n        //     gridComponentInterpolate(u_gA, pos.rgb + velA * u_t * 0.5, u_min, -vec3(0.5,0.5,0), u_count, u_gridTexLength, u_cellSize, 2)\n        // );\n        // velB = vec3(\n        //     gridComponentInterpolate(u_gOld, pos.rgb + velB * u_t * 0.5, u_min, -vec3(0,0.5,0.5), u_count, u_gridTexLength, u_cellSize, 0),\n        //     gridComponentInterpolate(u_gOld, pos.rgb + velB * u_t * 0.5, u_min, -vec3(0.5,0,0.5), u_count, u_gridTexLength, u_cellSize, 1),\n        //     gridComponentInterpolate(u_gOld, pos.rgb + velB * u_t * 0.5, u_min, -vec3(0.5,0.5,0), u_count, u_gridTexLength, u_cellSize, 2)\n        // );\n\n        val.rgb = (1.0 - u_smooth) * (vel.rgb + (velA - velB)) + u_smooth * velA;\n        // val.rgb = velA;\n        val.a = vel.w;\n        gl_Position = vec4(vUV * 2.0 - 1.0, 0.0, 1.0);\n    }\n    \n    gl_PointSize = 1.0;\n}"
-
-/***/ },
-/* 57 */
-/***/ function(module, exports) {
-
-	module.exports = "\nprecision highp float;\n\nvarying vec4 val;\n\nvoid main() {\n    gl_FragColor = val;\n}"
-
-/***/ },
-/* 58 */
-/***/ function(module, exports) {
-
-	module.exports = "\nattribute float v_id;\nuniform sampler2D u_particles;\nuniform int u_particleTexLength;\n\nuniform float u_t;\nuniform vec3 u_min;\nuniform vec3 u_max;\n\nvarying vec4 val;\n\nivec3 toXYZ(int idx, ivec3 count) {\n    int z = idx / (count.x * count.y);\n    int y = (idx - z * (count.x * count.y)) / count.x;\n    int x = idx - y * count.x - z * (count.x * count.y);\n\n    return ivec3(x,y,z);\n}\n\nint toFlat(ivec3 idx, ivec3 count) {\n    return idx.x + idx.y * count.x + idx.z * count.x * count.y;\n}\n\nivec3 UVtoXYZ(vec2 uv, int texLength, ivec3 count) {\n    ivec2 pIdx = ivec2(floor(float(texLength) * uv));\n    int idx = pIdx.x + pIdx.y * texLength;\n    return toXYZ(idx, count);\n}\n\nvec2 XYZtoUV(ivec3 idx, int texLength, ivec3 count) {\n    int i = toFlat(idx, count);\n    int v = i / texLength;\n    int u = i - v * texLength;\n    return (vec2(u, v) + 0.01) / float(texLength);\n}\n\nvec4 gridAt(sampler2D grid, ivec3 idx, ivec3 count, int texLength) {\n    vec2 uv = XYZtoUV(idx, texLength, count);\n    \n    return texture2D(grid, uv);\n}\n\nfloat gridComponentAt(sampler2D grid, ivec3 idx, ivec3 count, int texLength, int c) {\n    vec2 uv = XYZtoUV(idx, texLength, count);\n    \n    if (c == 0) return texture2D(grid, uv)[0];\n    if (c == 1) return texture2D(grid, uv)[1];\n    if (c == 2) return texture2D(grid, uv)[2];\n    if (c == 3) return texture2D(grid, uv)[3];\n    return 0.0;\n}\n\nbool checkIdx(ivec3 idx, ivec3 count) {\n    return all(greaterThanEqual(idx, ivec3(0,0,0))) && all(lessThan(idx, count));\n}\n\nivec3 clampIdx(ivec3 idx, ivec3 low, ivec3 high) {\n    return ivec3(clamp(vec3(idx), vec3(low), vec3(high)));\n}\n\nvec3 fractionalIndexOf(vec3 pos, vec3 min, float cellSize) {\n    return (pos - min) / cellSize;\n}\n\nivec3 indexOf(vec3 pos, vec3 min, float cellSize) {\n    return ivec3(floor(fractionalIndexOf(pos, min, cellSize)));\n}\n\nvec3 positionOf(ivec3 idx, vec3 min, float cellSize) {\n    return vec3(idx)*cellSize + min;\n}\n\nvec4 gridInterpolate(sampler2D grid, vec3 pos, vec3 min, vec3 offset, ivec3 count, int texLength, float cellSize) {\n    \n    vec3 fIdx = fractionalIndexOf(pos, min, cellSize) + offset;\n    fIdx = clamp(fIdx, vec3(0,0,0), fIdx);\n    vec3 l = clamp(floor(fIdx), vec3(0,0,0), vec3(count - 1));\n    vec3 U = clamp(ceil(fIdx), vec3(0,0,0), vec3(count - 1));\n\n    vec4 lll = gridAt(grid, ivec3(l.x, l.y, l.z), count, texLength);\n    vec4 llU = gridAt(grid, ivec3(l.x, l.y, U.z), count, texLength);\n    vec4 lUl = gridAt(grid, ivec3(l.x, U.y, l.z), count, texLength);\n    vec4 lUU = gridAt(grid, ivec3(l.x, U.y, U.z), count, texLength);\n    vec4 Ull = gridAt(grid, ivec3(U.x, l.y, l.z), count, texLength);\n    vec4 UlU = gridAt(grid, ivec3(U.x, l.y, U.z), count, texLength);\n    vec4 UUl = gridAt(grid, ivec3(U.x, U.y, l.z), count, texLength);\n    vec4 UUU = gridAt(grid, ivec3(U.x, U.y, U.z), count, texLength);\n\n    vec4 k1 = l.z == U.z ? lll : (U.z - fIdx.z) * lll + (fIdx.z - l.z) * llU;\n    vec4 k2 = l.z == U.z ? lUl : (U.z - fIdx.z) * lUl + (fIdx.z - l.z) * lUU;\n    vec4 k3 = l.z == U.z ? Ull : (U.z - fIdx.z) * Ull + (fIdx.z - l.z) * UlU;\n    vec4 k4 = l.z == U.z ? UUl : (U.z - fIdx.z) * UUl + (fIdx.z - l.z) * UUU;\n\n    vec4 j1 = l.y == U.y ? k1 : (U.y - fIdx.y) * k1 + (fIdx.y - l.y) * k2;\n    vec4 j2 = l.y == U.y ? k3 : (U.y - fIdx.y) * k3 + (fIdx.y - l.y) * k4;\n\n    return l.x == U.x ? j1 : (U.x - fIdx.x) * j1 + (fIdx.x - l.x) * j2;\n}\n\nfloat gridComponentInterpolate(sampler2D grid, vec3 pos, vec3 min, vec3 offset, ivec3 count, int texLength, float cellSize, int c) {\n    \n    vec3 fIdx = fractionalIndexOf(pos, min, cellSize) + offset;\n    fIdx = clamp(fIdx, vec3(0,0,0), fIdx);\n    vec3 l = clamp(floor(fIdx), vec3(0,0,0), vec3(count - 1));\n    vec3 U = clamp(ceil(fIdx), vec3(0,0,0), vec3(count - 1));\n\n    float lll = gridComponentAt(grid, ivec3(l.x, l.y, l.z), count, texLength, c);\n    float llU = gridComponentAt(grid, ivec3(l.x, l.y, U.z), count, texLength, c);\n    float lUl = gridComponentAt(grid, ivec3(l.x, U.y, l.z), count, texLength, c);\n    float lUU = gridComponentAt(grid, ivec3(l.x, U.y, U.z), count, texLength, c);\n    float Ull = gridComponentAt(grid, ivec3(U.x, l.y, l.z), count, texLength, c);\n    float UlU = gridComponentAt(grid, ivec3(U.x, l.y, U.z), count, texLength, c);\n    float UUl = gridComponentAt(grid, ivec3(U.x, U.y, l.z), count, texLength, c);\n    float UUU = gridComponentAt(grid, ivec3(U.x, U.y, U.z), count, texLength, c);\n\n    float k1 = l.z == U.z ? lll : (U.z - fIdx.z) * lll + (fIdx.z - l.z) * llU;\n    float k2 = l.z == U.z ? lUl : (U.z - fIdx.z) * lUl + (fIdx.z - l.z) * lUU;\n    float k3 = l.z == U.z ? Ull : (U.z - fIdx.z) * Ull + (fIdx.z - l.z) * UlU;\n    float k4 = l.z == U.z ? UUl : (U.z - fIdx.z) * UUl + (fIdx.z - l.z) * UUU;\n\n    float j1 = l.y == U.y ? k1 : (U.y - fIdx.y) * k1 + (fIdx.y - l.y) * k2;\n    float j2 = l.y == U.y ? k3 : (U.y - fIdx.y) * k3 + (fIdx.y - l.y) * k4;\n\n    return l.x == U.x ? j1 : (U.x - fIdx.x) * j1 + (fIdx.x - l.x) * j2;\n}\n\nvoid main() {\n    int pIdx = (int(v_id) / 2) * 2;\n    int vIdx = pIdx + 1;\n\n    int isPos = int(v_id) - 2*(int(v_id) / 2);\n\n    int pV = pIdx / u_particleTexLength;\n    int pU = pIdx - pV * u_particleTexLength;\n\n    int vV = vIdx / u_particleTexLength;\n    int vU = vIdx - vV * u_particleTexLength;\n\n    vec2 pUV = (vec2(pU, pV) + 0.01) / float(u_particleTexLength);\n    vec2 vUV = (vec2(vU, vV) + 0.01) / float(u_particleTexLength);\n\n    vec4 pos = texture2D(u_particles, pUV);\n    vec4 vel = texture2D(u_particles, vUV);\n\n    if (isPos == 1) {\n        val = vel;\n        gl_Position = vec4(vUV * 2.0 - 1.0, -1.0, 1.0);\n    } else {\n        vec3 nPos = pos.rgb + vel.rgb * u_t;\n        val = vec4(clamp(nPos, u_min, u_max), pos.w);\n        gl_Position = vec4(pUV * 2.0 - 1.0, -1.0, 1.0);\n    }\n    \n    gl_PointSize = 1.0;\n}"
-
-/***/ },
-/* 59 */
-/***/ function(module, exports) {
-
-	module.exports = "\nprecision highp float;\n\nvarying vec4 val;\n\nvoid main() {\n    gl_FragColor = val;\n}"
-
-/***/ },
-/* 60 */
-/***/ function(module, exports, __webpack_require__) {
-
-	module.exports = __webpack_require__(61)
-	module.exports.color = __webpack_require__(62)
-
-/***/ },
-/* 61 */
-/***/ function(module, exports) {
+/***/ (function(module, exports) {
 
 	/**
 	 * dat-gui JavaScript Controller Library
@@ -56618,9 +49439,9 @@
 	dat.dom.dom,
 	dat.utils.common);
 
-/***/ },
-/* 62 */
-/***/ function(module, exports) {
+/***/ }),
+/* 45 */
+/***/ (function(module, exports) {
 
 	/**
 	 * dat-gui JavaScript Controller Library
@@ -57378,6 +50199,5 @@
 	dat.color.toString,
 	dat.utils.common);
 
-/***/ }
+/***/ })
 /******/ ]);
-//# sourceMappingURL=bundle.js.map

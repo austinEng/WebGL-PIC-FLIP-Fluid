@@ -1,19 +1,16 @@
-
 precision highp float;
 
-uniform sampler2D gU_old;
-uniform sampler2D u_counts;
-uniform float u_t;
-
+uniform sampler2D u_sumX;
+uniform sampler2D u_sumY;
+uniform sampler2D u_sumZ;
 varying vec2 f_uv;
 
+float average(vec2 sums) {
+    return sums.y > 0.0 ? sums.x / sums.y : 0.0;
+}
+
 void main() {
-    vec4 col = texture2D(gU_old, f_uv);
-    vec4 counts = texture2D(u_counts, f_uv);
-
-    if (counts.x > 0.0) col.x /= counts.x;
-    if (counts.y > 0.0) col.y /= counts.y;
-    if (counts.z > 0.0) col.z /= counts.z;
-
-    gl_FragColor = col;
+    gl_FragColor = vec4(average(texture2D(u_sumX, f_uv).rg),
+                        average(texture2D(u_sumY, f_uv).rg),
+                        average(texture2D(u_sumZ, f_uv).rg), 0.0);
 }

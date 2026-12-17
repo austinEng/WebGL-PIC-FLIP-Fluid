@@ -8,21 +8,23 @@ export default function (gl) {
 
   class MACGrid {
     constructor(bound, cellSize) {
-      // this.bound = bound
-      this.min = vec3.fromValues(bound.minX, bound.minY, bound.minZ)
-      this.max = vec3.fromValues(bound.maxX, bound.maxY, bound.maxZ)
-      vec3.set(this.max, 
-        this.min[0] + cellSize * Math.ceil((this.max[0] - this.min[0]) / cellSize),
-        this.min[1] + cellSize * Math.ceil((this.max[1] - this.min[1]) / cellSize),
-        this.min[2] + cellSize * Math.ceil((this.max[2] - this.min[2]) / cellSize))
       this.cellSize = cellSize
+      this.min = vec3.fromValues(bound.minX, bound.minY, bound.minZ)
+      // N cells need N + 1 faces along their normal. Derive both the
+      // particle clamp and the allocation from the same integer dimensions.
+      this.count = vec3.fromValues(
+        1 + Math.ceil((bound.maxX - bound.minX) / cellSize),
+        1 + Math.ceil((bound.maxY - bound.minY) / cellSize),
+        1 + Math.ceil((bound.maxZ - bound.minZ) / cellSize))
+      this.max = vec3.fromValues(
+        this.min[0] + (this.count[0] - 1) * cellSize,
+        this.min[1] + (this.count[1] - 1) * cellSize,
+        this.min[2] + (this.count[2] - 1) * cellSize)
 
-      this.count = vec3.create();
-      vec3.scale(this.count, bound._size, 1.0 / this.cellSize)
-      vec3.add(this.count, this.count, vec3.fromValues(1, 1, 1))
-      vec3.floor(this.count, this.count)
       let minPixels = this.count[0] * this.count[1] * this.count[2]
-      this.textureLength = Math.pow(2, Math.ceil(Math.log2(Math.ceil(Math.sqrt(minPixels)))))
+      // The grid uses nearest sampling and clamp-to-edge. A tight square
+      // avoids a 4x jump in pressure-pass work at power-of-two thresholds.
+      this.textureLength = Math.ceil(Math.sqrt(minPixels))
 
       this.A = {
         tex: gl.createTexture(),
@@ -59,11 +61,6 @@ export default function (gl) {
         fbo: gl.createFramebuffer()
       }
 
-      this.MIC2 = {
-        tex: gl.createTexture(),
-        fbo: gl.createFramebuffer()
-      }
-
       this.PCG1 = {
         tex: gl.createTexture(),
         fbo: gl.createFramebuffer()
@@ -86,7 +83,6 @@ export default function (gl) {
       setupFramebufferTexture(this.P.tex, this.P.fbo, this.textureLength, this.textureLength, null)
       setupFramebufferTexture(this.div.tex, this.div.fbo, this.textureLength, this.textureLength, null)
       setupFramebufferTexture(this.MIC1.tex, this.MIC1.fbo, this.textureLength, this.textureLength, null)
-      setupFramebufferTexture(this.MIC2.tex, this.MIC2.fbo, this.textureLength, this.textureLength, null)
       setupFramebufferTexture(this.PCG1.tex, this.PCG1.fbo, this.textureLength, this.textureLength, null)
       setupFramebufferTexture(this.PCG2.tex, this.PCG2.fbo, this.textureLength, this.textureLength, null)
 

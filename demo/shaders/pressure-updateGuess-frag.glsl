@@ -1,31 +1,16 @@
-
 precision highp float;
 
 uniform sampler2D u_pcg;
 uniform sampler2D u_const;
-uniform int u_texLength;
-uniform ivec3 u_count;
-uniform float u_alpha;
-
+uniform float u_sigmaRow;
 varying vec2 f_uv;
 
-@import ./include/grid;
-
 void main() {
-  vec4 curr = texture2D(u_pcg, f_uv);
-
-  float sigma = texture2D(u_const, vec2(0,0))[0];
-  float zdots = texture2D(u_const, vec2(1,0))[0];
-  float alpha = sigma / zdots;
-
-  if (((zdots <= 0.0 || 0.0 <= zdots) ? false : true)) alpha = 0.0;
-  if (zdots == 0.0) alpha = 0.0;
-
-  curr[0] += alpha*curr[3];
-  curr[1] -= alpha*curr[2];
-
-  // curr[0] += u_alpha*curr[3];
-  // curr[1] -= u_alpha*curr[2];
-
-  gl_FragColor = curr;
+    vec4 curr = texture2D(u_pcg, f_uv);
+    float sigma = texture2D(u_const, vec2(0.0, u_sigmaRow)).x;
+    float sAs = texture2D(u_const, vec2(1.0, 0.0)).x;
+    float alpha = sigma > 0.0 && sAs > 0.0 ? sigma / sAs : 0.0;
+    curr.x += alpha * curr.w;
+    curr.y -= alpha * curr.z;
+    gl_FragColor = curr;
 }
