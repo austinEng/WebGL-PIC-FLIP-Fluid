@@ -115,6 +115,36 @@ function checkIterations(grid, types, rhs, pressure, ipp) {
   rows.forEach((k, i) => near(pressure[k], p[i], 'Two-step pressure at row ' + i))
 }
 
+// The default demo fits in one reduction level. Exercise the next level,
+// including partial tiles and all six low/high padding boundaries.
+function checkLargeGrid(MACGrid, Particles, Sim) {
+  const grid = new MACGrid(new Bound({
+    minX: 0, minY: 0, minZ: 0, maxX: 42, maxY: 33, maxZ: 30
+  }), 1)
+  const particles = new Particles()
+  particles.addRegion({particleIterator: emit => {
+    for (const x of [0.25, 1.75, 40.75, 41.5]) {
+      for (const y of [0.5, 1.25, 31.25, 32.75]) {
+        for (const z of [0.5, 1.5, 14.75, 15.25, 28.75, 29.5]) emit(x, y, z)
+      }
+    }
+  }})
+  particles.create()
+  for (let i = 0; i < particles.length; ++i) {
+    particles.buffer.set([Math.sin(i), Math.cos(i), (i % 7) / 7], 8 * i + 4)
+  }
+  const size = particles.textureLength
+  gl.bindTexture(gl.TEXTURE_2D, particles.A.tex)
+  gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, size, size, gl.RGBA, gl.FLOAT, particles.buffer)
+  Sim(grid, particles, 2).step(0, {precondition: true, ipp: true, smooth: 5})
+  const n = grid.textureLength
+  const types = read(grid.T, n)
+  check(types.filter((v, i) => i % 4 === 0 && v === 1).length === particles.length,
+        'All corner cells must be occupied')
+  checkIterations(grid, types, read(grid.div, n), read(grid.PCG1, n), true)
+  log('Multi-level pressure reduction and corner stencils passed.')
+}
+
 function run(allowFloatBlend) {
   log(allowFloatBlend ? 'Float blending' : 'Half-float scatter and 32-bit pressure reduction')
   const {MACGrid} = MAC(gl)
@@ -294,6 +324,7 @@ function run(allowFloatBlend) {
     near(released[2], 3.5, 'No lateral drift at the lid')
   }
   log('Ceiling contact and release passed for both advection modes.')
+  checkLargeGrid(MACGrid, Particles, Sim)
 }
 
 try {

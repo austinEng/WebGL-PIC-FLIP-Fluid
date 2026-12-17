@@ -74,7 +74,7 @@
 	
 	var _sim2 = _interopRequireDefault(_sim);
 	
-	var _datGui = __webpack_require__(44);
+	var _datGui = __webpack_require__(41);
 	
 	var _datGui2 = _interopRequireDefault(_datGui);
 	
@@ -325,19 +325,16 @@
 	      },
 	
 	      create: function create() {
-	        // particleBuffer.buffer = Float32Array.from(particles)
-	
-	        var minPixels = particles.length / 3;
-	        particleBuffer.textureLength = Math.pow(2, Math.ceil(Math.log2(Math.ceil(Math.sqrt(minPixels)))));
-	
+	        // Two adjacent RGBA texels per particle. Keep rows even so
+	        // position and velocity always share a row.
+	        var size = 2 * Math.max(1, Math.ceil(Math.sqrt(particleBuffer.length / 2)));
+	        particleBuffer.textureLength = size;
+	        particleBuffer.buffer = new Float32Array(4 * size * size);
+	        particleBuffer.buffer.set(particles);
 	        var ids = new Float32Array(particleBuffer.length);
-	        particleBuffer.buffer = new Float32Array(4 * particleBuffer.textureLength * particleBuffer.textureLength);
-	        for (var i = 0; i < particles.length; ++i) {
-	          particleBuffer.buffer[i] = particles[i];
+	        for (var i = 0; i < ids.length; ++i) {
 	          ids[i] = i;
-	        }
-	
-	        particleBuffer.A = {
+	        }particleBuffer.A = {
 	          tex: gl.createTexture(),
 	          fbo: gl.createFramebuffer()
 	        };
@@ -44686,7 +44683,7 @@
 /* 12 */
 /***/ (function(module, exports) {
 
-	module.exports = "\nuniform mat4 u_viewProj;\n\nattribute float v_id;\nuniform sampler2D u_particles;\nuniform int u_texLength;\n\nvarying vec3 f_col;\n\nvoid main() {\n    int pIdx = int(v_id) * 2;\n    int vIdx = int(v_id) * 2 + 1;\n\n    int pV = pIdx / u_texLength;\n    int pU = pIdx - pV * u_texLength;\n\n    int vV = vIdx / u_texLength;\n    int vU = vIdx - vV * u_texLength;\n\n    vec2 pUV = (vec2(pU, pV) + 0.01) / float(u_texLength);\n    vec2 vUV = (vec2(vU, vV) + 0.01) / float(u_texLength);\n\n    vec3 v_pos = texture2D(u_particles, pUV).rgb;\n    vec3 v_vel = texture2D(u_particles, vUV).rgb;\n\n    f_col = clamp(mix(vec3(0,0,1), vec3(0,0.2,1), texture2D(u_particles, pUV).a) + vec3(length(v_vel) / 4.0), vec3(0,0,0), vec3(1,1,1));\n    gl_Position = u_viewProj * vec4(v_pos, 1.0);\n    gl_PointSize = 3.0;\n}"
+	module.exports = "\nuniform mat4 u_viewProj;\n\nattribute float v_id;\nuniform sampler2D u_particles;\nuniform int u_texLength;\n\nvarying vec3 f_col;\n\nvoid main() {\n    int pIdx = int(v_id) * 2;\n    int vIdx = int(v_id) * 2 + 1;\n\n    int pV = pIdx / u_texLength;\n    int pU = pIdx - pV * u_texLength;\n\n    int vV = vIdx / u_texLength;\n    int vU = vIdx - vV * u_texLength;\n\n    vec2 pUV = (vec2(pU, pV) + 0.5) / float(u_texLength);\n    vec2 vUV = (vec2(vU, vV) + 0.5) / float(u_texLength);\n\n    vec3 v_pos = texture2D(u_particles, pUV).rgb;\n    vec3 v_vel = texture2D(u_particles, vUV).rgb;\n\n    f_col = clamp(mix(vec3(0,0,1), vec3(0,0.2,1), texture2D(u_particles, pUV).a) + vec3(length(v_vel) / 4.0), vec3(0,0,0), vec3(1,1,1));\n    gl_Position = u_viewProj * vec4(v_pos, 1.0);\n    gl_PointSize = 3.0;\n}"
 
 /***/ }),
 /* 13 */
@@ -44728,6 +44725,8 @@
 	    value: true
 	});
 	
+	var _slicedToArray = function () { function sliceIterator(arr, i) { var _arr = []; var _n = true; var _d = false; var _e = undefined; try { for (var _i = arr[Symbol.iterator](), _s; !(_n = (_s = _i.next()).done); _n = true) { _arr.push(_s.value); if (i && _arr.length === i) break; } } catch (err) { _d = true; _e = err; } finally { try { if (!_n && _i["return"]) _i["return"](); } finally { if (_d) throw _e; } } return _arr; } return function (arr, i) { if (Array.isArray(arr)) { return arr; } else if (Symbol.iterator in Object(arr)) { return sliceIterator(arr, i); } else { throw new TypeError("Invalid attempt to destructure non-iterable instance"); } }; }();
+	
 	exports.default = function (gl) {
 	    var _ref = arguments.length > 1 && arguments[1] !== undefined ? arguments[1] : {},
 	        _ref$allowFloatBlend = _ref.allowFloatBlend,
@@ -44750,11 +44749,12 @@
 	
 	    function Sim(grid, particles, solverSteps) {
 	
-	        function scratchTarget(size) {
-	            var halfFloat = arguments.length > 1 && arguments[1] !== undefined ? arguments[1] : false;
+	        function scratchTarget(width) {
+	            var height = arguments.length > 1 && arguments[1] !== undefined ? arguments[1] : width;
+	            var halfFloat = arguments.length > 2 && arguments[2] !== undefined ? arguments[2] : false;
 	
 	            var target = { tex: gl.createTexture(), fbo: gl.createFramebuffer() };
-	            setupFramebufferTexture(target.tex, target.fbo, size, size, null, halfFloat);
+	            setupFramebufferTexture(target.tex, target.fbo, width, height, null, halfFloat);
 	            return target;
 	        }
 	
@@ -44766,10 +44766,7 @@
 	            addShaders(prog, [vs, fs]);
 	
 	            var u_min = gl.getUniformLocation(prog, "u_min");
-	            var u_count = gl.getUniformLocation(prog, "u_count");
-	            var u_goffset = gl.getUniformLocation(prog, "u_goffset");
 	            var u_cellSize = gl.getUniformLocation(prog, "u_cellSize");
-	            var u_texLength = gl.getUniformLocation(prog, "u_texLength");
 	            var u_g = gl.getUniformLocation(prog, "u_g");
 	
 	            var v_id = gl.getAttribLocation(prog, "v_id");
@@ -44783,18 +44780,34 @@
 	            addShaders(progAvg, [vsAvg, fsAvg]);
 	
 	            var v_pos = gl.getAttribLocation(progAvg, "v_pos");
+	            var u_texLength = gl.getUniformLocation(progAvg, "u_texLength");
 	            var sums = ['u_sumX', 'u_sumY', 'u_sumZ'].map(function (name) {
 	                return gl.getUniformLocation(progAvg, name);
 	            });
-	            // Only the local weighted sums need to be blendable. Normalize
-	            // into the full-precision grid before computing the FLIP delta.
-	            var size = grid.textureLength;
-	            var scratch = scratchTarget(size, !floatBlend);
-	            var halfTargets = floatBlend ? null : [scratchTarget(size, true), scratch, scratchTarget(size, true)];
+	            // In the scatter targets, each Z slice is a contiguous rectangle
+	            // so one 2x2 point can cover four neighboring XY faces.
+	
+	            var _grid$count = _slicedToArray(grid.count, 3),
+	                nx = _grid$count[0],
+	                ny = _grid$count[1],
+	                nz = _grid$count[2];
+	
+	            var columns = Math.min(nz, Math.ceil(Math.sqrt(ny * nz / nx)));
+	            var width = nx * columns;
+	            var height = ny * Math.ceil(nz / columns);
+	            var targets = sums.map(function () {
+	                return scratchTarget(width, height, !floatBlend);
+	            });
+	            var _arr = [prog, progAvg];
+	            for (var _i = 0; _i < _arr.length; _i++) {
+	                var program = _arr[_i];
+	                gl.useProgram(program);
+	                gl.uniform3i(gl.getUniformLocation(program, 'u_count'), nx, ny, nz);
+	                gl.uniform1i(gl.getUniformLocation(program, 'u_columns'), columns);
+	                gl.uniform2f(gl.getUniformLocation(program, 'u_invSize'), 1 / width, 1 / height);
+	            }
 	
 	            return function () {
-	                // B and old are available until the next grid swap and copy.
-	                var targets = halfTargets || [grid.B, scratch, grid.old];
 	                gl.useProgram(prog);
 	
 	                gl.activeTexture(gl.TEXTURE0);
@@ -44804,34 +44817,27 @@
 	                gl.uniform1i(u_particleTexLength, particles.textureLength);
 	
 	                gl.uniform3fv(u_min, grid.min);
-	                gl.uniform3i(u_count, grid.count[0], grid.count[1], grid.count[2]);
 	                gl.uniform1f(u_cellSize, grid.cellSize);
-	                gl.uniform1i(u_texLength, grid.textureLength);
 	
 	                gl.bindBuffer(gl.ARRAY_BUFFER, particles.ids);
 	                gl.enableVertexAttribArray(v_id);
 	                gl.vertexAttribPointer(v_id, 1, gl.FLOAT, false, 0, 0);
 	
-	                gl.viewport(0, 0, grid.textureLength, grid.textureLength);
+	                gl.viewport(0, 0, width, height);
 	                gl.enable(gl.BLEND);
 	                gl.blendFunc(gl.ONE, gl.ONE);
 	                for (var g = 0; g < 3; ++g) {
 	                    gl.bindFramebuffer(gl.FRAMEBUFFER, targets[g].fbo);
 	                    gl.clear(gl.COLOR_BUFFER_BIT);
 	                    gl.uniform1i(u_g, g);
-	                    for (var i = 0; i <= 1; ++i) {
-	                        for (var j = 0; j <= 1; ++j) {
-	                            for (var k = 0; k <= 1; ++k) {
-	                                gl.uniform3i(u_goffset, i, j, k);
-	                                gl.drawArrays(gl.POINTS, 0, particles.length);
-	                            }
-	                        }
-	                    }
+	                    gl.drawArrays(gl.POINTS, 0, particles.length);
 	                }
 	                gl.disable(gl.BLEND);
 	                gl.disableVertexAttribArray(v_id);
 	
 	                gl.useProgram(progAvg);
+	                gl.uniform1i(u_texLength, grid.textureLength);
+	                gl.viewport(0, 0, grid.textureLength, grid.textureLength);
 	                gl.bindFramebuffer(gl.FRAMEBUFFER, grid.A.fbo);
 	                for (var _g = 0; _g < 3; ++_g) {
 	                    gl.activeTexture(gl.TEXTURE0 + _g);
@@ -45009,55 +45015,58 @@
 	
 	        var pressureSolve = function () {
 	
-	            var tempTex = scratchTarget(2);
+	            // All passes inside the PCG loop draw the same quad. Fix its
+	            // attribute location before linking so it can stay bound.
+	            var position = 0;
+	            function iterationProgram(fragment) {
+	                var vertex = arguments.length > 1 && arguments[1] !== undefined ? arguments[1] : __webpack_require__(21);
 	
-	            // An entire grid's dot product can overflow FP16 or lose small
-	            // residuals. Reduce in FP32 without blending on those devices.
-	            function makeReduction() {
 	                var prog = gl.createProgram();
-	                addShaders(prog, [getShader(__webpack_require__(21), gl.VERTEX_SHADER), getShader(__webpack_require__(28), gl.FRAGMENT_SHADER)]);
-	                var position = gl.getAttribLocation(prog, 'v_pos');
-	                var input = gl.getUniformLocation(prog, 'u_input');
-	                var inputSize = gl.getUniformLocation(prog, 'u_inputSize');
-	                var outputSize = gl.getUniformLocation(prog, 'u_outputSize');
-	                var product = gl.getUniformLocation(prog, 'u_product');
-	                var levels = [];
-	                var size = grid.textureLength;
-	                do {
-	                    var next = Math.ceil(size / 8);
-	                    var target = next === 1 ? tempTex : scratchTarget(next);
-	                    levels.push({ size: size, next: next, target: target });
-	                    size = next;
-	                } while (size > 1);
-	
-	                return function (x, y, operation) {
-	                    gl.useProgram(prog);
-	                    gl.activeTexture(gl.TEXTURE0);
-	                    gl.uniform1i(input, 0);
-	                    gl.bindBuffer(gl.ARRAY_BUFFER, quad_vbo);
-	                    gl.enableVertexAttribArray(position);
-	                    gl.vertexAttribPointer(position, 2, gl.FLOAT, false, 0, 0);
-	                    var source = grid.PCG1;
-	                    for (var i = 0; i < levels.length; ++i) {
-	                        var _levels$i = levels[i],
-	                            _size = _levels$i.size,
-	                            _next = _levels$i.next,
-	                            _target = _levels$i.target;
-	
-	                        gl.bindTexture(gl.TEXTURE_2D, source.tex);
-	                        gl.bindFramebuffer(gl.FRAMEBUFFER, _target.fbo);
-	                        gl.uniform1f(inputSize, _size);
-	                        gl.uniform1f(outputSize, _next);
-	                        gl.uniform1i(product, i === 0 ? operation : 0);
-	                        // Only touch the requested scalar in the shared 2x2 target.
-	                        if (_next === 1) gl.viewport(x, y, 1, 1);else gl.viewport(0, 0, _next, _next);
-	                        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-	                        source = _target;
-	                    }
-	                    gl.disableVertexAttribArray(position);
-	                };
+	                gl.bindAttribLocation(prog, position, 'v_pos');
+	                addShaders(prog, [getShader(vertex, gl.VERTEX_SHADER), getShader(fragment, gl.FRAGMENT_SHADER)]);
+	                gl.useProgram(prog);
+	                return prog;
 	            }
-	            var reduce = floatBlend ? null : makeReduction();
+	
+	            // Reduce independent tiles in FP32. The last tile is summed in
+	            // the vertices of the update pass, avoiding a separate scalar draw.
+	            var tileSize = 14;
+	            var tileDefine = '#define TILE ' + tileSize + '\n';
+	            var levels = [];
+	            var finalSize = grid.textureLength;
+	            do {
+	                finalSize = Math.ceil(finalSize / tileSize);
+	                levels.push(finalSize);
+	            } while (finalSize > tileSize);
+	            var partials = levels.slice(0, -1).map(function (n) {
+	                return scratchTarget(n);
+	            });
+	            var sigma = [scratchTarget(finalSize), scratchTarget(finalSize)];
+	            var sAs = scratchTarget(finalSize);
+	
+	            // Product selectors in pressure-reduce-frag.glsl (0 sums existing partials).
+	            var dotRR = 1,
+	                dotRZ = 2,
+	                dotSAs = 3;
+	            var reduce = function () {
+	                var prog = iterationProgram(tileDefine + __webpack_require__(28));
+	                gl.uniform1i(gl.getUniformLocation(prog, 'u_input'), 0);
+	                var inputSize = gl.getUniformLocation(prog, 'u_inputSize');
+	                var product = gl.getUniformLocation(prog, 'u_product');
+	                return function (output, operation) {
+	                    gl.useProgram(prog);
+	                    for (var i = 0; i < levels.length; ++i) {
+	                        var source = i === 0 ? grid.PCG1 : partials[i - 1];
+	                        var target = i === partials.length ? output : partials[i];
+	                        gl.bindTexture(gl.TEXTURE_2D, source.tex);
+	                        gl.bindFramebuffer(gl.FRAMEBUFFER, target.fbo);
+	                        gl.uniform1f(inputSize, i === 0 ? grid.textureLength : levels[i - 1]);
+	                        gl.uniform1i(product, i === 0 ? operation : 0);
+	                        gl.viewport(0, 0, levels[i], levels[i]);
+	                        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+	                    }
+	                };
+	            }();
 	
 	            var buildA = function () {
 	                var prog = gl.createProgram();
@@ -45172,313 +45181,78 @@
 	                };
 	            }();
 	
-	            function makePreconditioner(source, matrixName, matrix) {
-	                var prog = gl.createProgram();
-	                var vs = getShader(__webpack_require__(21), gl.VERTEX_SHADER);
-	                var fs = getShader(source, gl.FRAGMENT_SHADER);
-	                addShaders(prog, [vs, fs]);
-	                var v_pos = gl.getAttribLocation(prog, "v_pos");
-	                var u_matrix = gl.getUniformLocation(prog, matrixName);
-	                var u_pcg = gl.getUniformLocation(prog, "u_pcg");
-	                var u_step = gl.getUniformLocation(prog, "u_step");
-	                var u_setS = gl.getUniformLocation(prog, "u_setS");
-	                var u_count = gl.getUniformLocation(prog, "u_count");
-	                var u_texLength = gl.getUniformLocation(prog, "u_texLength");
+	            var applyIC = function () {
+	                var prog = iterationProgram(__webpack_require__(32));
+	                gl.uniform1i(gl.getUniformLocation(prog, 'u_pcg'), 0);
+	                var step = gl.getUniformLocation(prog, 'u_step');
+	                gl.uniform1i(gl.getUniformLocation(prog, 'u_pre'), 4);
+	                gl.uniform3i.apply(gl, [gl.getUniformLocation(prog, 'u_count')].concat(_toConsumableArray(grid.count)));
+	                gl.uniform1i(gl.getUniformLocation(prog, 'u_texLength'), grid.textureLength);
 	
-	                return function (setS) {
+	                return function () {
 	                    gl.useProgram(prog);
-	                    gl.activeTexture(gl.TEXTURE0);
-	                    gl.bindTexture(gl.TEXTURE_2D, matrix.tex);
-	                    gl.uniform1i(u_matrix, 0);
-	                    gl.uniform1i(u_setS, setS);
-	                    gl.uniform3i(u_count, grid.count[0], grid.count[1], grid.count[2]);
-	                    gl.uniform1i(u_texLength, grid.textureLength);
-	                    gl.viewport(0, 0, grid.textureLength, grid.textureLength);
-	                    gl.bindBuffer(gl.ARRAY_BUFFER, quad_vbo);
-	                    gl.enableVertexAttribArray(v_pos);
-	                    gl.vertexAttribPointer(v_pos, 2, gl.FLOAT, false, 0, 0);
-	                    gl.activeTexture(gl.TEXTURE1);
-	                    gl.uniform1i(u_pcg, 1);
 	                    for (var pass = 0; pass < 2; ++pass) {
-	                        gl.uniform1i(u_step, pass);
-	                        gl.bindTexture(gl.TEXTURE_2D, grid.PCG1.tex);
-	                        gl.bindFramebuffer(gl.FRAMEBUFFER, grid.PCG2.fbo);
-	                        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-	                        var temp = grid.PCG1;
-	                        grid.PCG1 = grid.PCG2;
-	                        grid.PCG2 = temp;
+	                        gl.uniform1i(step, pass);
+	                        drawUpdate();
 	                    }
-	                    gl.disableVertexAttribArray(v_pos);
+	                };
+	            }();
+	
+	            function drawUpdate() {
+	                gl.activeTexture(gl.TEXTURE0);
+	                gl.bindTexture(gl.TEXTURE_2D, grid.PCG1.tex);
+	                gl.bindFramebuffer(gl.FRAMEBUFFER, grid.PCG2.fbo);
+	                gl.viewport(0, 0, grid.textureLength, grid.textureLength);
+	                gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+	                var temp = grid.PCG1;
+	                grid.PCG1 = grid.PCG2;
+	                grid.PCG2 = temp;
+	            }
+	
+	            // Form the scalar coefficient once per quad vertex. The fragment
+	            // shader uses that same coefficient for the center and its stencil.
+	            function makeUpdate(shader) {
+	                var vs = '#define SIZE ' + finalSize + '\n' + __webpack_require__(33);
+	                var prog = iterationProgram(shader, vs);
+	                var initial = gl.getUniformLocation(prog, 'u_initial');
+	                var precondition = gl.getUniformLocation(prog, 'u_preconditioned');
+	                var searchOnly = gl.getUniformLocation(prog, 'u_searchOnly');
+	                gl.uniform1i(gl.getUniformLocation(prog, 'u_pcg'), 0);
+	                gl.uniform1i(gl.getUniformLocation(prog, 'u_numerator'), 1);
+	                gl.uniform1i(gl.getUniformLocation(prog, 'u_denominator'), 2);
+	                gl.uniform1i(gl.getUniformLocation(prog, 'u_A'), 3);
+	
+	                var _grid$count2 = _slicedToArray(grid.count, 2),
+	                    nx = _grid$count2[0],
+	                    ny = _grid$count2[1];
+	
+	                gl.uniform3f(gl.getUniformLocation(prog, 'u_stride'), 1, nx, nx * ny);
+	                gl.uniform1f(gl.getUniformLocation(prog, 'u_width'), grid.textureLength);
+	                gl.uniform1f(gl.getUniformLocation(prog, 'u_scale'), 1 / (grid.cellSize * grid.cellSize));
+	
+	                return function (numerator, denominator, preconditioned) {
+	                    var onlySearch = arguments.length > 3 && arguments[3] !== undefined ? arguments[3] : false;
+	
+	                    gl.useProgram(prog);
+	                    gl.uniform1i(initial, !denominator);
+	                    if (precondition) gl.uniform1i(precondition, preconditioned);
+	                    if (searchOnly) gl.uniform1i(searchOnly, onlySearch);
+	                    gl.activeTexture(gl.TEXTURE1);
+	                    gl.bindTexture(gl.TEXTURE_2D, numerator.tex);
+	                    gl.activeTexture(gl.TEXTURE2);
+	                    gl.bindTexture(gl.TEXTURE_2D, (denominator || numerator).tex);
+	                    drawUpdate();
 	                };
 	            }
 	
-	            var IPPprecondition = makePreconditioner(__webpack_require__(32), 'u_A', grid.P);
-	            var preconditionZ = makePreconditioner(__webpack_require__(33), 'u_pre', grid.MIC1);
-	
-	            var computeSigma = function () {
-	                if (reduce) return function (row, preconditioned) {
-	                    return reduce(0, row, preconditioned ? 2 : 1);
-	                };
-	
-	                var prog = gl.createProgram();
-	
-	                var vs = getShader(__webpack_require__(34), gl.VERTEX_SHADER);
-	                var fs = getShader(__webpack_require__(35), gl.FRAGMENT_SHADER);
-	                addShaders(prog, [vs, fs]);
-	
-	                var u_count = gl.getUniformLocation(prog, "u_count");
-	                var u_texLength = gl.getUniformLocation(prog, "u_texLength");
-	                var u_pcg = gl.getUniformLocation(prog, "u_pcg");
-	                var u_preconditioned = gl.getUniformLocation(prog, "u_preconditioned");
-	
-	                var v_id = gl.getAttribLocation(prog, "v_id");
-	
-	                var pointCount = grid.count[0] * grid.count[1] * grid.count[2];
-	                var pointBuffer = gl.createBuffer();
-	                gl.bindBuffer(gl.ARRAY_BUFFER, pointBuffer);
-	                var data = new Float32Array(pointCount);
-	                for (var i = 0; i < pointCount; ++i) {
-	                    data[i] = i;
-	                }
-	                gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
-	                gl.bindBuffer(gl.ARRAY_BUFFER, null);
-	
-	                return function (sigmaRow, isPreconditioned) {
-	                    gl.useProgram(prog);
-	
-	                    gl.activeTexture(gl.TEXTURE0);
-	                    gl.bindTexture(gl.TEXTURE_2D, grid.PCG1.tex);
-	                    gl.uniform1i(u_pcg, 0);
-	                    gl.uniform1i(u_texLength, grid.textureLength);
-	                    gl.uniform3i(u_count, grid.count[0], grid.count[1], grid.count[2]);
-	
-	                    gl.uniform1i(u_preconditioned, isPreconditioned);
-	
-	                    gl.bindFramebuffer(gl.FRAMEBUFFER, tempTex.fbo);
-	                    gl.enable(gl.SCISSOR_TEST);
-	                    gl.viewport(0, sigmaRow, 1, 1);
-	                    gl.scissor(0, sigmaRow, 1, 1);
-	
-	                    gl.clearColor(0, 0, 0, 0);
-	                    gl.clear(gl.COLOR_BUFFER_BIT);
-	
-	                    gl.enable(gl.BLEND);
-	                    gl.blendFunc(gl.ONE, gl.ONE);
-	                    gl.bindBuffer(gl.ARRAY_BUFFER, pointBuffer);
-	                    gl.enableVertexAttribArray(v_id);
-	                    gl.vertexAttribPointer(v_id, 1, gl.FLOAT, false, 0, 0);
-	                    gl.drawArrays(gl.POINTS, 0, pointCount);
-	                    gl.disableVertexAttribArray(v_id);
-	                    gl.bindBuffer(gl.ARRAY_BUFFER, null);
-	                    gl.disable(gl.BLEND);
-	
-	                    gl.disable(gl.SCISSOR_TEST);
-	
-	                    // var buf = new Float32Array(4)
-	                    // gl.readPixels(0,0,1,1, gl.RGBA, gl.FLOAT, buf)
-	                    // console.log('sigma:', buf)
-	                };
-	            }();
-	
-	            var computeAs = function () {
-	                var prog = gl.createProgram();
-	
-	                var vs = getShader(__webpack_require__(21), gl.VERTEX_SHADER);
-	                var fs = getShader(__webpack_require__(36), gl.FRAGMENT_SHADER);
-	                addShaders(prog, [vs, fs]);
-	
-	                var u_A = gl.getUniformLocation(prog, "u_A");
-	                var u_pcg = gl.getUniformLocation(prog, "u_pcg");
-	                var u_count = gl.getUniformLocation(prog, "u_count");
-	                var u_texLength = gl.getUniformLocation(prog, "u_texLength");
-	                var u_scale = gl.getUniformLocation(prog, "u_scale");
-	
-	                var v_pos = gl.getAttribLocation(prog, "v_pos");
-	
-	                return function () {
-	                    gl.useProgram(prog);
-	
-	                    var temp = grid.PCG1;
-	                    grid.PCG1 = grid.PCG2;
-	                    grid.PCG2 = temp;
-	
-	                    gl.activeTexture(gl.TEXTURE1);
-	                    gl.bindTexture(gl.TEXTURE_2D, grid.PCG2.tex);
-	                    gl.uniform1i(u_pcg, 1);
-	                    gl.activeTexture(gl.TEXTURE2);
-	                    gl.bindTexture(gl.TEXTURE_2D, grid.P.tex);
-	                    gl.uniform1i(u_A, 2);
-	
-	                    gl.uniform1f(u_scale, 1 / (grid.cellSize * grid.cellSize));
-	
-	                    gl.uniform1i(u_texLength, grid.textureLength);
-	                    gl.uniform3i(u_count, grid.count[0], grid.count[1], grid.count[2]);
-	
-	                    gl.bindBuffer(gl.ARRAY_BUFFER, quad_vbo);
-	                    gl.enableVertexAttribArray(v_pos);
-	                    gl.vertexAttribPointer(v_pos, 2, gl.FLOAT, false, 0, 0);
-	                    gl.bindFramebuffer(gl.FRAMEBUFFER, grid.PCG1.fbo);
-	                    gl.viewport(0, 0, grid.textureLength, grid.textureLength);
-	                    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-	                    gl.disableVertexAttribArray(v_pos);
-	                };
-	            }();
-	
-	            var computeAlpha = function () {
-	                if (reduce) return function () {
-	                    return reduce(1, 0, 3);
-	                };
-	
-	                var prog = gl.createProgram();
-	
-	                var vs = getShader(__webpack_require__(37), gl.VERTEX_SHADER);
-	                var fs = getShader(__webpack_require__(35), gl.FRAGMENT_SHADER);
-	                addShaders(prog, [vs, fs]);
-	
-	                var u_count = gl.getUniformLocation(prog, "u_count");
-	                var u_texLength = gl.getUniformLocation(prog, "u_texLength");
-	                var u_pcg = gl.getUniformLocation(prog, "u_pcg");
-	
-	                var v_id = gl.getAttribLocation(prog, "v_id");
-	
-	                var pointCount = grid.count[0] * grid.count[1] * grid.count[2];
-	                var pointBuffer = gl.createBuffer();
-	                gl.bindBuffer(gl.ARRAY_BUFFER, pointBuffer);
-	                var data = new Float32Array(pointCount);
-	                for (var i = 0; i < pointCount; ++i) {
-	                    data[i] = i;
-	                }
-	                gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
-	                gl.bindBuffer(gl.ARRAY_BUFFER, null);
-	
-	                return function () {
-	                    gl.useProgram(prog);
-	
-	                    gl.activeTexture(gl.TEXTURE0);
-	                    gl.bindTexture(gl.TEXTURE_2D, grid.PCG1.tex);
-	                    gl.uniform1i(u_pcg, 0);
-	                    gl.uniform1i(u_texLength, grid.textureLength);
-	                    gl.uniform3i(u_count, grid.count[0], grid.count[1], grid.count[2]);
-	
-	                    gl.bindFramebuffer(gl.FRAMEBUFFER, tempTex.fbo);
-	                    gl.enable(gl.SCISSOR_TEST);
-	                    gl.viewport(1, 0, 1, 1);
-	                    gl.scissor(1, 0, 1, 1);
-	                    gl.clearColor(0, 0, 0, 0);
-	                    gl.clear(gl.COLOR_BUFFER_BIT);
-	
-	                    gl.enable(gl.BLEND);
-	                    gl.blendFunc(gl.ONE, gl.ONE);
-	                    gl.bindBuffer(gl.ARRAY_BUFFER, pointBuffer);
-	                    gl.enableVertexAttribArray(v_id);
-	                    gl.vertexAttribPointer(v_id, 1, gl.FLOAT, false, 0, 0);
-	                    gl.drawArrays(gl.POINTS, 0, pointCount);
-	                    gl.disableVertexAttribArray(v_id);
-	                    gl.bindBuffer(gl.ARRAY_BUFFER, null);
-	                    gl.disable(gl.BLEND);
-	
-	                    gl.disable(gl.SCISSOR_TEST);
-	
-	                    // var buf = new Float32Array(4)
-	                    // gl.readPixels(0,0,1,1, gl.RGBA, gl.FLOAT, buf)
-	                    // console.log('sigma:', buf[0])
-	                    // gl.readPixels(1,0,1,1, gl.RGBA, gl.FLOAT, buf)
-	                    // console.log('alphap:', buf[0])
-	                };
-	            }();
-	
-	            var updateGuess = function () {
-	                var prog = gl.createProgram();
-	                var vs = getShader(__webpack_require__(21), gl.VERTEX_SHADER);
-	                var fs = getShader(__webpack_require__(38), gl.FRAGMENT_SHADER);
-	                addShaders(prog, [vs, fs]);
-	
-	                var v_pos = gl.getAttribLocation(prog, "v_pos");
-	
-	                var u_pcg = gl.getUniformLocation(prog, "u_pcg");
-	                var u_const = gl.getUniformLocation(prog, "u_const");
-	                var u_sigmaRow = gl.getUniformLocation(prog, "u_sigmaRow");
-	
-	                return function (sigmaRow) {
-	                    gl.useProgram(prog);
-	
-	                    var temp = grid.PCG1;
-	                    grid.PCG1 = grid.PCG2;
-	                    grid.PCG2 = temp;
-	
-	                    gl.activeTexture(gl.TEXTURE0);
-	                    gl.bindTexture(gl.TEXTURE_2D, grid.PCG2.tex);
-	                    gl.uniform1i(u_pcg, 0);
-	
-	                    gl.activeTexture(gl.TEXTURE1);
-	                    gl.bindTexture(gl.TEXTURE_2D, tempTex.tex);
-	                    gl.uniform1i(u_const, 1);
-	
-	                    gl.uniform1f(u_sigmaRow, sigmaRow);
-	
-	                    gl.bindFramebuffer(gl.FRAMEBUFFER, grid.PCG1.fbo);
-	
-	                    gl.bindBuffer(gl.ARRAY_BUFFER, quad_vbo);
-	
-	                    gl.enableVertexAttribArray(v_pos);
-	                    gl.vertexAttribPointer(v_pos, 2, gl.FLOAT, false, 0, 0);
-	
-	                    gl.viewport(0, 0, grid.textureLength, grid.textureLength);
-	                    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-	
-	                    gl.disableVertexAttribArray(v_pos);
-	                };
-	            }();
-	
-	            var updateSearch = function () {
-	                var prog = gl.createProgram();
-	                var vs = getShader(__webpack_require__(21), gl.VERTEX_SHADER);
-	                var fs = getShader(__webpack_require__(39), gl.FRAGMENT_SHADER);
-	                addShaders(prog, [vs, fs]);
-	
-	                var v_pos = gl.getAttribLocation(prog, "v_pos");
-	
-	                var u_pcg = gl.getUniformLocation(prog, "u_pcg");
-	                var u_const = gl.getUniformLocation(prog, "u_const");
-	                var u_sigmaRow = gl.getUniformLocation(prog, "u_sigmaRow");
-	                var u_preconditioned = gl.getUniformLocation(prog, "u_preconditioned");
-	
-	                return function (sigmaRow, preconditioned) {
-	                    gl.useProgram(prog);
-	
-	                    var temp = grid.PCG1;
-	                    grid.PCG1 = grid.PCG2;
-	                    grid.PCG2 = temp;
-	
-	                    gl.activeTexture(gl.TEXTURE0);
-	                    gl.bindTexture(gl.TEXTURE_2D, grid.PCG2.tex);
-	                    gl.uniform1i(u_pcg, 0);
-	
-	                    gl.activeTexture(gl.TEXTURE1);
-	                    gl.bindTexture(gl.TEXTURE_2D, tempTex.tex);
-	                    gl.uniform1i(u_const, 1);
-	
-	                    gl.uniform1f(u_sigmaRow, sigmaRow);
-	                    gl.uniform1i(u_preconditioned, preconditioned);
-	
-	                    gl.bindFramebuffer(gl.FRAMEBUFFER, grid.PCG1.fbo);
-	
-	                    gl.bindBuffer(gl.ARRAY_BUFFER, quad_vbo);
-	
-	                    gl.enableVertexAttribArray(v_pos);
-	                    gl.vertexAttribPointer(v_pos, 2, gl.FLOAT, false, 0, 0);
-	
-	                    gl.viewport(0, 0, grid.textureLength, grid.textureLength);
-	                    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-	
-	                    gl.disableVertexAttribArray(v_pos);
-	                };
-	            }();
+	            var updateGuess = makeUpdate(__webpack_require__(34));
+	            var updateIPP = makeUpdate(__webpack_require__(35));
+	            var updateSearch = makeUpdate(__webpack_require__(36));
 	
 	            var velocityUpdate = function () {
 	                var prog = gl.createProgram();
 	                var vs = getShader(__webpack_require__(21), gl.VERTEX_SHADER);
-	                var fs = getShader(__webpack_require__(40), gl.FRAGMENT_SHADER);
+	                var fs = getShader(__webpack_require__(37), gl.FRAGMENT_SHADER);
 	                addShaders(prog, [vs, fs]);
 	
 	                var v_pos = gl.getAttribLocation(prog, "v_pos");
@@ -45528,26 +45302,40 @@
 	                buildA();
 	                setupb();
 	
-	                var apply = settings.ipp ? IPPprecondition : preconditionZ;
-	                if (settings.precondition) {
-	                    if (!settings.ipp) buildIC();
-	                    apply(true);
+	                var ipp = settings.precondition && settings.ipp;
+	                var ic = settings.precondition && !settings.ipp;
+	                if (ic) {
+	                    buildIC();
+	                    gl.activeTexture(gl.TEXTURE4);
+	                    gl.bindTexture(gl.TEXTURE_2D, grid.MIC1.tex);
 	                }
+	                gl.activeTexture(gl.TEXTURE3);
+	                gl.bindTexture(gl.TEXTURE_2D, grid.P.tex);
+	                gl.activeTexture(gl.TEXTURE0);
+	                gl.bindBuffer(gl.ARRAY_BUFFER, quad_vbo);
+	                gl.enableVertexAttribArray(position);
+	                gl.vertexAttribPointer(position, 2, gl.FLOAT, false, 0, 0);
 	
-	                // One row holds dot(r, z) for the current iteration, the other for
-	                // the next. All matrix and preconditioner passes overwrite z.
-	                var sigmaRow = 0;
-	                computeSigma(sigmaRow, settings.precondition);
+	                if (ic) applyIC();
+	                // No previous coefficient on initialization: p = 0, r = b, s = z.
+	                if (ipp) updateIPP(sigma[0], null);
+	                var update = ipp ? updateIPP : updateGuess;
+	                var sigmaProduct = settings.precondition ? dotRZ : dotRR;
+	                var current = 0;
+	                reduce(sigma[current], sigmaProduct);
 	                for (var i = 0; i < solverSteps; ++i) {
-	                    computeAs();
-	                    computeAlpha();
-	                    updateGuess(sigmaRow);
-	                    if (settings.precondition) apply(false);
-	                    computeSigma(1 - sigmaRow, settings.precondition);
-	                    updateSearch(sigmaRow, settings.precondition);
-	                    sigmaRow = 1 - sigmaRow;
+	                    // Compute s and A*s together, then p, r and (for IPP) z.
+	                    updateSearch(sigma[current], i ? sigma[1 - current] : null, settings.precondition);
+	                    reduce(sAs, dotSAs);
+	                    update(sigma[current], sAs);
+	                    if (ic) applyIC();
+	                    current = 1 - current;
+	                    reduce(sigma[current], sigmaProduct);
 	                }
+	                // Keep the final direction and preconditioned residual for debug views.
+	                updateSearch(sigma[current], solverSteps ? sigma[1 - current] : null, settings.precondition, true);
 	
+	                gl.disableVertexAttribArray(position);
 	                velocityUpdate(t);
 	            };
 	        }();
@@ -45556,7 +45344,7 @@
 	
 	            var prog = gl.createProgram();
 	            var vs = getShader(__webpack_require__(21), gl.VERTEX_SHADER);
-	            var fs = getShader(__webpack_require__(41), gl.FRAGMENT_SHADER);
+	            var fs = getShader(__webpack_require__(38), gl.FRAGMENT_SHADER);
 	            addShaders(prog, [vs, fs]);
 	
 	            var v_pos = gl.getAttribLocation(prog, "v_pos");
@@ -45601,8 +45389,8 @@
 	        var updateParticles = function () {
 	            var prog = gl.createProgram();
 	
-	            var vs = getShader(__webpack_require__(42), gl.VERTEX_SHADER);
-	            var fs = getShader(__webpack_require__(43), gl.FRAGMENT_SHADER);
+	            var vs = getShader(__webpack_require__(39), gl.VERTEX_SHADER);
+	            var fs = getShader(__webpack_require__(40), gl.FRAGMENT_SHADER);
 	            addShaders(prog, [vs, fs]);
 	
 	            var u_gA = gl.getUniformLocation(prog, "u_gA");
@@ -45710,18 +45498,20 @@
 	        Sim: Sim
 	    };
 	};
+	
+	function _toConsumableArray(arr) { if (Array.isArray(arr)) { for (var i = 0, arr2 = Array(arr.length); i < arr.length; i++) { arr2[i] = arr[i]; } return arr2; } else { return Array.from(arr); } }
 
 /***/ }),
 /* 19 */
 /***/ (function(module, exports) {
 
-	module.exports = "uniform vec3 u_min;\nuniform ivec3 u_count;\nuniform ivec3 u_goffset;\nuniform float u_cellSize;\nuniform int u_texLength;\nuniform int u_g;\n\nattribute float v_id;\nuniform sampler2D u_particles;\nuniform int u_particleTexLength;\nvarying vec2 contribution;\n\nivec3 toXYZ(int idx, ivec3 count) {\n    int z = idx / (count.x * count.y);\n    int y = (idx - z * (count.x * count.y)) / count.x;\n    int x = idx - y * count.x - z * (count.x * count.y);\n\n    return ivec3(x,y,z);\n}\n\nint toFlat(ivec3 idx, ivec3 count) {\n    return idx.x + idx.y * count.x + idx.z * count.x * count.y;\n}\n\nivec3 UVtoXYZ(vec2 uv, int texLength, ivec3 count) {\n    ivec2 pIdx = ivec2(floor(float(texLength) * uv));\n    int idx = pIdx.x + pIdx.y * texLength;\n    return toXYZ(idx, count);\n}\n\nvec2 XYZtoUV(ivec3 idx, int texLength, ivec3 count) {\n    int i = toFlat(idx, count);\n    int v = i / texLength;\n    int u = i - v * texLength;\n    return (vec2(u, v) + 0.5) / float(texLength);\n}\n\nvec4 gridAt(sampler2D grid, ivec3 idx, ivec3 count, int texLength) {\n    vec2 uv = XYZtoUV(idx, texLength, count);\n    \n    return texture2D(grid, uv);\n}\n\nfloat gridComponentAt(sampler2D grid, ivec3 idx, ivec3 count, int texLength, int c) {\n    vec2 uv = XYZtoUV(idx, texLength, count);\n    \n    if (c == 0) return texture2D(grid, uv)[0];\n    if (c == 1) return texture2D(grid, uv)[1];\n    if (c == 2) return texture2D(grid, uv)[2];\n    if (c == 3) return texture2D(grid, uv)[3];\n    return 0.0;\n}\n\nbool checkIdx(ivec3 idx, ivec3 count) {\n    return all(greaterThanEqual(idx, ivec3(0,0,0))) && all(lessThan(idx, count));\n}\n\nivec3 clampIdx(ivec3 idx, ivec3 low, ivec3 high) {\n    return ivec3(clamp(vec3(idx), vec3(low), vec3(high)));\n}\n\nvec3 fractionalIndexOf(vec3 pos, vec3 min, float cellSize) {\n    return (pos - min) / cellSize;\n}\n\nivec3 indexOf(vec3 pos, vec3 min, float cellSize) {\n    return ivec3(floor(fractionalIndexOf(pos, min, cellSize)));\n}\n\nvec3 positionOf(ivec3 idx, vec3 min, float cellSize) {\n    return vec3(idx)*cellSize + min;\n}\n\n// Scatter and gather must clamp to the same staggered face lattice.\nvec3 faceIndex(vec3 pos, vec3 min, vec3 offset, ivec3 count, float cellSize) {\n    vec3 fIdx = fractionalIndexOf(pos, min, cellSize) + offset;\n    return clamp(fIdx, vec3(0.0), vec3(count - 1) - ceil(abs(offset)));\n}\n\nvec4 gridInterpolate(sampler2D grid, vec3 pos, vec3 min, vec3 offset, ivec3 count, int texLength, float cellSize) {\n    \n    vec3 fIdx = faceIndex(pos, min, offset, count, cellSize);\n    vec3 l = floor(fIdx);\n    vec3 U = ceil(fIdx);\n\n    vec4 lll = gridAt(grid, ivec3(l.x, l.y, l.z), count, texLength);\n    vec4 llU = gridAt(grid, ivec3(l.x, l.y, U.z), count, texLength);\n    vec4 lUl = gridAt(grid, ivec3(l.x, U.y, l.z), count, texLength);\n    vec4 lUU = gridAt(grid, ivec3(l.x, U.y, U.z), count, texLength);\n    vec4 Ull = gridAt(grid, ivec3(U.x, l.y, l.z), count, texLength);\n    vec4 UlU = gridAt(grid, ivec3(U.x, l.y, U.z), count, texLength);\n    vec4 UUl = gridAt(grid, ivec3(U.x, U.y, l.z), count, texLength);\n    vec4 UUU = gridAt(grid, ivec3(U.x, U.y, U.z), count, texLength);\n\n    vec4 k1 = l.z == U.z ? lll : (U.z - fIdx.z) * lll + (fIdx.z - l.z) * llU;\n    vec4 k2 = l.z == U.z ? lUl : (U.z - fIdx.z) * lUl + (fIdx.z - l.z) * lUU;\n    vec4 k3 = l.z == U.z ? Ull : (U.z - fIdx.z) * Ull + (fIdx.z - l.z) * UlU;\n    vec4 k4 = l.z == U.z ? UUl : (U.z - fIdx.z) * UUl + (fIdx.z - l.z) * UUU;\n\n    vec4 j1 = l.y == U.y ? k1 : (U.y - fIdx.y) * k1 + (fIdx.y - l.y) * k2;\n    vec4 j2 = l.y == U.y ? k3 : (U.y - fIdx.y) * k3 + (fIdx.y - l.y) * k4;\n\n    return l.x == U.x ? j1 : (U.x - fIdx.x) * j1 + (fIdx.x - l.x) * j2;\n}\n\nfloat gridComponentInterpolate(sampler2D grid, vec3 pos, vec3 min, vec3 offset, ivec3 count, int texLength, float cellSize, int c) {\n    \n    vec3 fIdx = faceIndex(pos, min, offset, count, cellSize);\n    vec3 l = floor(fIdx);\n    vec3 U = ceil(fIdx);\n\n    float lll = gridComponentAt(grid, ivec3(l.x, l.y, l.z), count, texLength, c);\n    float llU = gridComponentAt(grid, ivec3(l.x, l.y, U.z), count, texLength, c);\n    float lUl = gridComponentAt(grid, ivec3(l.x, U.y, l.z), count, texLength, c);\n    float lUU = gridComponentAt(grid, ivec3(l.x, U.y, U.z), count, texLength, c);\n    float Ull = gridComponentAt(grid, ivec3(U.x, l.y, l.z), count, texLength, c);\n    float UlU = gridComponentAt(grid, ivec3(U.x, l.y, U.z), count, texLength, c);\n    float UUl = gridComponentAt(grid, ivec3(U.x, U.y, l.z), count, texLength, c);\n    float UUU = gridComponentAt(grid, ivec3(U.x, U.y, U.z), count, texLength, c);\n\n    float k1 = l.z == U.z ? lll : (U.z - fIdx.z) * lll + (fIdx.z - l.z) * llU;\n    float k2 = l.z == U.z ? lUl : (U.z - fIdx.z) * lUl + (fIdx.z - l.z) * lUU;\n    float k3 = l.z == U.z ? Ull : (U.z - fIdx.z) * Ull + (fIdx.z - l.z) * UlU;\n    float k4 = l.z == U.z ? UUl : (U.z - fIdx.z) * UUl + (fIdx.z - l.z) * UUU;\n\n    float j1 = l.y == U.y ? k1 : (U.y - fIdx.y) * k1 + (fIdx.y - l.y) * k2;\n    float j2 = l.y == U.y ? k3 : (U.y - fIdx.y) * k3 + (fIdx.y - l.y) * k4;\n\n    return l.x == U.x ? j1 : (U.x - fIdx.x) * j1 + (fIdx.x - l.x) * j2;\n}\n\nvoid main() {\n    int pixel = int(v_id) * 2;\n    int row = pixel / u_particleTexLength;\n    vec2 uv = (vec2(pixel - row * u_particleTexLength, row) + 0.5) / float(u_particleTexLength);\n    vec3 pos = texture2D(u_particles, uv).rgb;\n    vec3 axis = u_g == 0 ? vec3(1,0,0) : (u_g == 1 ? vec3(0,1,0) : vec3(0,0,1));\n    vec3 offset = 0.5 * (1.0 - axis);\n\n    // Deposit at the eight corners used by trilinear interpolation.\n    vec3 face = faceIndex(pos, u_min, -offset, u_count, u_cellSize);\n    ivec3 idx = ivec3(floor(face)) + u_goffset;\n    vec3 weights = 1.0 - abs(face - vec3(idx));\n    float weight = weights.x * weights.y * weights.z;\n    gl_PointSize = 1.0;\n    if (weight <= 0.0 || !checkIdx(idx, u_count - 1 + ivec3(axis))) {\n        gl_Position = vec4(2,2,0,1);\n        return;\n    }\n\n    // Position and velocity occupy adjacent texels in an even-width texture.\n    vec3 velocity = texture2D(u_particles, uv + vec2(1.0 / float(u_particleTexLength), 0)).rgb;\n    contribution = vec2(weight * dot(velocity, axis), weight);\n    gl_Position = vec4(XYZtoUV(idx, u_texLength, u_count) * 2.0 - 1.0, 0.0, 1.0);\n}\n"
+	module.exports = "uniform vec3 u_min;\nuniform float u_cellSize;\nuniform int u_g;\nattribute float v_id;\nuniform sampler2D u_particles;\nuniform int u_particleTexLength;\nvarying vec3 fraction;\nvarying float speed;\n\nivec3 toXYZ(int idx, ivec3 count) {\n    int z = idx / (count.x * count.y);\n    int y = (idx - z * (count.x * count.y)) / count.x;\n    int x = idx - y * count.x - z * (count.x * count.y);\n\n    return ivec3(x,y,z);\n}\n\nint toFlat(ivec3 idx, ivec3 count) {\n    return idx.x + idx.y * count.x + idx.z * count.x * count.y;\n}\n\nivec3 UVtoXYZ(vec2 uv, int texLength, ivec3 count) {\n    ivec2 pIdx = ivec2(floor(float(texLength) * uv));\n    int idx = pIdx.x + pIdx.y * texLength;\n    return toXYZ(idx, count);\n}\n\nvec2 XYZtoUV(ivec3 idx, int texLength, ivec3 count) {\n    int i = toFlat(idx, count);\n    int v = i / texLength;\n    int u = i - v * texLength;\n    return (vec2(u, v) + 0.5) / float(texLength);\n}\n\nvec4 gridAt(sampler2D grid, ivec3 idx, ivec3 count, int texLength) {\n    vec2 uv = XYZtoUV(idx, texLength, count);\n    \n    return texture2D(grid, uv);\n}\n\nfloat gridComponentAt(sampler2D grid, ivec3 idx, ivec3 count, int texLength, int c) {\n    vec2 uv = XYZtoUV(idx, texLength, count);\n    \n    if (c == 0) return texture2D(grid, uv)[0];\n    if (c == 1) return texture2D(grid, uv)[1];\n    if (c == 2) return texture2D(grid, uv)[2];\n    if (c == 3) return texture2D(grid, uv)[3];\n    return 0.0;\n}\n\nbool checkIdx(ivec3 idx, ivec3 count) {\n    return all(greaterThanEqual(idx, ivec3(0,0,0))) && all(lessThan(idx, count));\n}\n\nivec3 clampIdx(ivec3 idx, ivec3 low, ivec3 high) {\n    return ivec3(clamp(vec3(idx), vec3(low), vec3(high)));\n}\n\nvec3 fractionalIndexOf(vec3 pos, vec3 min, float cellSize) {\n    return (pos - min) / cellSize;\n}\n\nivec3 indexOf(vec3 pos, vec3 min, float cellSize) {\n    return ivec3(floor(fractionalIndexOf(pos, min, cellSize)));\n}\n\nvec3 positionOf(ivec3 idx, vec3 min, float cellSize) {\n    return vec3(idx)*cellSize + min;\n}\n\n// Scatter and gather must clamp to the same staggered face lattice.\nvec3 faceIndex(vec3 pos, vec3 min, vec3 offset, ivec3 count, float cellSize) {\n    vec3 fIdx = fractionalIndexOf(pos, min, cellSize) + offset;\n    return clamp(fIdx, vec3(0.0), vec3(count - 1) - ceil(abs(offset)));\n}\n\nvec4 gridInterpolate(sampler2D grid, vec3 pos, vec3 min, vec3 offset, ivec3 count, int texLength, float cellSize) {\n    \n    vec3 fIdx = faceIndex(pos, min, offset, count, cellSize);\n    vec3 l = floor(fIdx);\n    vec3 U = ceil(fIdx);\n\n    vec4 lll = gridAt(grid, ivec3(l.x, l.y, l.z), count, texLength);\n    vec4 llU = gridAt(grid, ivec3(l.x, l.y, U.z), count, texLength);\n    vec4 lUl = gridAt(grid, ivec3(l.x, U.y, l.z), count, texLength);\n    vec4 lUU = gridAt(grid, ivec3(l.x, U.y, U.z), count, texLength);\n    vec4 Ull = gridAt(grid, ivec3(U.x, l.y, l.z), count, texLength);\n    vec4 UlU = gridAt(grid, ivec3(U.x, l.y, U.z), count, texLength);\n    vec4 UUl = gridAt(grid, ivec3(U.x, U.y, l.z), count, texLength);\n    vec4 UUU = gridAt(grid, ivec3(U.x, U.y, U.z), count, texLength);\n\n    vec4 k1 = l.z == U.z ? lll : (U.z - fIdx.z) * lll + (fIdx.z - l.z) * llU;\n    vec4 k2 = l.z == U.z ? lUl : (U.z - fIdx.z) * lUl + (fIdx.z - l.z) * lUU;\n    vec4 k3 = l.z == U.z ? Ull : (U.z - fIdx.z) * Ull + (fIdx.z - l.z) * UlU;\n    vec4 k4 = l.z == U.z ? UUl : (U.z - fIdx.z) * UUl + (fIdx.z - l.z) * UUU;\n\n    vec4 j1 = l.y == U.y ? k1 : (U.y - fIdx.y) * k1 + (fIdx.y - l.y) * k2;\n    vec4 j2 = l.y == U.y ? k3 : (U.y - fIdx.y) * k3 + (fIdx.y - l.y) * k4;\n\n    return l.x == U.x ? j1 : (U.x - fIdx.x) * j1 + (fIdx.x - l.x) * j2;\n}\n\nfloat gridComponentInterpolate(sampler2D grid, vec3 pos, vec3 min, vec3 offset, ivec3 count, int texLength, float cellSize, int c) {\n    \n    vec3 fIdx = faceIndex(pos, min, offset, count, cellSize);\n    vec3 l = floor(fIdx);\n    vec3 U = ceil(fIdx);\n\n    float lll = gridComponentAt(grid, ivec3(l.x, l.y, l.z), count, texLength, c);\n    float llU = gridComponentAt(grid, ivec3(l.x, l.y, U.z), count, texLength, c);\n    float lUl = gridComponentAt(grid, ivec3(l.x, U.y, l.z), count, texLength, c);\n    float lUU = gridComponentAt(grid, ivec3(l.x, U.y, U.z), count, texLength, c);\n    float Ull = gridComponentAt(grid, ivec3(U.x, l.y, l.z), count, texLength, c);\n    float UlU = gridComponentAt(grid, ivec3(U.x, l.y, U.z), count, texLength, c);\n    float UUl = gridComponentAt(grid, ivec3(U.x, U.y, l.z), count, texLength, c);\n    float UUU = gridComponentAt(grid, ivec3(U.x, U.y, U.z), count, texLength, c);\n\n    float k1 = l.z == U.z ? lll : (U.z - fIdx.z) * lll + (fIdx.z - l.z) * llU;\n    float k2 = l.z == U.z ? lUl : (U.z - fIdx.z) * lUl + (fIdx.z - l.z) * lUU;\n    float k3 = l.z == U.z ? Ull : (U.z - fIdx.z) * Ull + (fIdx.z - l.z) * UlU;\n    float k4 = l.z == U.z ? UUl : (U.z - fIdx.z) * UUl + (fIdx.z - l.z) * UUU;\n\n    float j1 = l.y == U.y ? k1 : (U.y - fIdx.y) * k1 + (fIdx.y - l.y) * k2;\n    float j2 = l.y == U.y ? k3 : (U.y - fIdx.y) * k3 + (fIdx.y - l.y) * k4;\n\n    return l.x == U.x ? j1 : (U.x - fIdx.x) * j1 + (fIdx.x - l.x) * j2;\n}\nuniform ivec3 u_count;\nuniform int u_columns;\nuniform vec2 u_invSize;\n\n// XY address of a face in the tiled Z slices of a scatter texture.\nvec2 scatterPixel(ivec3 idx) {\n    int row = idx.z / u_columns;\n    ivec2 tile = ivec2(idx.z - row * u_columns, row);\n    return vec2(tile * u_count.xy + idx.xy);\n}\n\n\nvoid main() {\n    int pixel = int(v_id) * 2;\n    int row = pixel / u_particleTexLength;\n    vec2 uv = (vec2(pixel - row * u_particleTexLength, row) + 0.5) / float(u_particleTexLength);\n    vec3 pos = texture2D(u_particles, uv).rgb;\n    vec3 velocity = texture2D(u_particles, uv + vec2(1.0 / float(u_particleTexLength), 0)).rgb;\n    vec3 axis = u_g == 0 ? vec3(1,0,0) : (u_g == 1 ? vec3(0,1,0) : vec3(0,0,1));\n    vec3 face = faceIndex(pos, u_min, -0.5 * (1.0 - axis), u_count, u_cellSize);\n\n    // At a high wall use the last pair and put all weight on its high end.\n    // The point then never spills into an adjacent slice of the atlas.\n    vec3 base = min(floor(face), vec3(u_count - 2));\n    fraction = face - base;\n    speed = dot(velocity, axis);\n    gl_PointSize = 2.0;\n    gl_Position = vec4((scatterPixel(ivec3(base)) + 1.0) * u_invSize * 2.0 - 1.0, 0.0, 1.0);\n}\n"
 
 /***/ }),
 /* 20 */
 /***/ (function(module, exports) {
 
-	module.exports = "precision highp float;\n\nvarying vec2 contribution;\n\nvoid main() {\n    gl_FragColor = vec4(contribution, 0.0, 0.0);\n}\n"
+	module.exports = "precision highp float;\n\nvarying vec3 fraction;\nvarying float speed;\n\nvoid main() {\n    // Point coordinates start at the upper left, framebuffer rows at the bottom.\n    vec2 corner = step(vec2(0.5), vec2(gl_PointCoord.x, 1.0 - gl_PointCoord.y));\n    vec2 w = 1.0 - abs(fraction.xy - corner);\n    vec2 weights = (w.x * w.y) * vec2(1.0 - fraction.z, fraction.z);\n    vec2 value = vec2(speed, 1.0);\n    gl_FragColor = vec4(weights.x * value, weights.y * value);\n}\n"
 
 /***/ }),
 /* 21 */
@@ -45733,7 +45523,7 @@
 /* 22 */
 /***/ (function(module, exports) {
 
-	module.exports = "precision highp float;\n\nuniform sampler2D u_sumX;\nuniform sampler2D u_sumY;\nuniform sampler2D u_sumZ;\nvarying vec2 f_uv;\n\nfloat average(vec2 sums) {\n    return sums.y > 0.0 ? sums.x / sums.y : 0.0;\n}\n\nvoid main() {\n    gl_FragColor = vec4(average(texture2D(u_sumX, f_uv).rg),\n                        average(texture2D(u_sumY, f_uv).rg),\n                        average(texture2D(u_sumZ, f_uv).rg), 0.0);\n}\n"
+	module.exports = "precision highp float;\n\nuniform sampler2D u_sumX;\nuniform sampler2D u_sumY;\nuniform sampler2D u_sumZ;\nuniform int u_texLength;\nvarying vec2 f_uv;\n\nivec3 toXYZ(int idx, ivec3 count) {\n    int z = idx / (count.x * count.y);\n    int y = (idx - z * (count.x * count.y)) / count.x;\n    int x = idx - y * count.x - z * (count.x * count.y);\n\n    return ivec3(x,y,z);\n}\n\nint toFlat(ivec3 idx, ivec3 count) {\n    return idx.x + idx.y * count.x + idx.z * count.x * count.y;\n}\n\nivec3 UVtoXYZ(vec2 uv, int texLength, ivec3 count) {\n    ivec2 pIdx = ivec2(floor(float(texLength) * uv));\n    int idx = pIdx.x + pIdx.y * texLength;\n    return toXYZ(idx, count);\n}\n\nvec2 XYZtoUV(ivec3 idx, int texLength, ivec3 count) {\n    int i = toFlat(idx, count);\n    int v = i / texLength;\n    int u = i - v * texLength;\n    return (vec2(u, v) + 0.5) / float(texLength);\n}\n\nvec4 gridAt(sampler2D grid, ivec3 idx, ivec3 count, int texLength) {\n    vec2 uv = XYZtoUV(idx, texLength, count);\n    \n    return texture2D(grid, uv);\n}\n\nfloat gridComponentAt(sampler2D grid, ivec3 idx, ivec3 count, int texLength, int c) {\n    vec2 uv = XYZtoUV(idx, texLength, count);\n    \n    if (c == 0) return texture2D(grid, uv)[0];\n    if (c == 1) return texture2D(grid, uv)[1];\n    if (c == 2) return texture2D(grid, uv)[2];\n    if (c == 3) return texture2D(grid, uv)[3];\n    return 0.0;\n}\n\nbool checkIdx(ivec3 idx, ivec3 count) {\n    return all(greaterThanEqual(idx, ivec3(0,0,0))) && all(lessThan(idx, count));\n}\n\nivec3 clampIdx(ivec3 idx, ivec3 low, ivec3 high) {\n    return ivec3(clamp(vec3(idx), vec3(low), vec3(high)));\n}\n\nvec3 fractionalIndexOf(vec3 pos, vec3 min, float cellSize) {\n    return (pos - min) / cellSize;\n}\n\nivec3 indexOf(vec3 pos, vec3 min, float cellSize) {\n    return ivec3(floor(fractionalIndexOf(pos, min, cellSize)));\n}\n\nvec3 positionOf(ivec3 idx, vec3 min, float cellSize) {\n    return vec3(idx)*cellSize + min;\n}\n\n// Scatter and gather must clamp to the same staggered face lattice.\nvec3 faceIndex(vec3 pos, vec3 min, vec3 offset, ivec3 count, float cellSize) {\n    vec3 fIdx = fractionalIndexOf(pos, min, cellSize) + offset;\n    return clamp(fIdx, vec3(0.0), vec3(count - 1) - ceil(abs(offset)));\n}\n\nvec4 gridInterpolate(sampler2D grid, vec3 pos, vec3 min, vec3 offset, ivec3 count, int texLength, float cellSize) {\n    \n    vec3 fIdx = faceIndex(pos, min, offset, count, cellSize);\n    vec3 l = floor(fIdx);\n    vec3 U = ceil(fIdx);\n\n    vec4 lll = gridAt(grid, ivec3(l.x, l.y, l.z), count, texLength);\n    vec4 llU = gridAt(grid, ivec3(l.x, l.y, U.z), count, texLength);\n    vec4 lUl = gridAt(grid, ivec3(l.x, U.y, l.z), count, texLength);\n    vec4 lUU = gridAt(grid, ivec3(l.x, U.y, U.z), count, texLength);\n    vec4 Ull = gridAt(grid, ivec3(U.x, l.y, l.z), count, texLength);\n    vec4 UlU = gridAt(grid, ivec3(U.x, l.y, U.z), count, texLength);\n    vec4 UUl = gridAt(grid, ivec3(U.x, U.y, l.z), count, texLength);\n    vec4 UUU = gridAt(grid, ivec3(U.x, U.y, U.z), count, texLength);\n\n    vec4 k1 = l.z == U.z ? lll : (U.z - fIdx.z) * lll + (fIdx.z - l.z) * llU;\n    vec4 k2 = l.z == U.z ? lUl : (U.z - fIdx.z) * lUl + (fIdx.z - l.z) * lUU;\n    vec4 k3 = l.z == U.z ? Ull : (U.z - fIdx.z) * Ull + (fIdx.z - l.z) * UlU;\n    vec4 k4 = l.z == U.z ? UUl : (U.z - fIdx.z) * UUl + (fIdx.z - l.z) * UUU;\n\n    vec4 j1 = l.y == U.y ? k1 : (U.y - fIdx.y) * k1 + (fIdx.y - l.y) * k2;\n    vec4 j2 = l.y == U.y ? k3 : (U.y - fIdx.y) * k3 + (fIdx.y - l.y) * k4;\n\n    return l.x == U.x ? j1 : (U.x - fIdx.x) * j1 + (fIdx.x - l.x) * j2;\n}\n\nfloat gridComponentInterpolate(sampler2D grid, vec3 pos, vec3 min, vec3 offset, ivec3 count, int texLength, float cellSize, int c) {\n    \n    vec3 fIdx = faceIndex(pos, min, offset, count, cellSize);\n    vec3 l = floor(fIdx);\n    vec3 U = ceil(fIdx);\n\n    float lll = gridComponentAt(grid, ivec3(l.x, l.y, l.z), count, texLength, c);\n    float llU = gridComponentAt(grid, ivec3(l.x, l.y, U.z), count, texLength, c);\n    float lUl = gridComponentAt(grid, ivec3(l.x, U.y, l.z), count, texLength, c);\n    float lUU = gridComponentAt(grid, ivec3(l.x, U.y, U.z), count, texLength, c);\n    float Ull = gridComponentAt(grid, ivec3(U.x, l.y, l.z), count, texLength, c);\n    float UlU = gridComponentAt(grid, ivec3(U.x, l.y, U.z), count, texLength, c);\n    float UUl = gridComponentAt(grid, ivec3(U.x, U.y, l.z), count, texLength, c);\n    float UUU = gridComponentAt(grid, ivec3(U.x, U.y, U.z), count, texLength, c);\n\n    float k1 = l.z == U.z ? lll : (U.z - fIdx.z) * lll + (fIdx.z - l.z) * llU;\n    float k2 = l.z == U.z ? lUl : (U.z - fIdx.z) * lUl + (fIdx.z - l.z) * lUU;\n    float k3 = l.z == U.z ? Ull : (U.z - fIdx.z) * Ull + (fIdx.z - l.z) * UlU;\n    float k4 = l.z == U.z ? UUl : (U.z - fIdx.z) * UUl + (fIdx.z - l.z) * UUU;\n\n    float j1 = l.y == U.y ? k1 : (U.y - fIdx.y) * k1 + (fIdx.y - l.y) * k2;\n    float j2 = l.y == U.y ? k3 : (U.y - fIdx.y) * k3 + (fIdx.y - l.y) * k4;\n\n    return l.x == U.x ? j1 : (U.x - fIdx.x) * j1 + (fIdx.x - l.x) * j2;\n}\nuniform ivec3 u_count;\nuniform int u_columns;\nuniform vec2 u_invSize;\n\n// XY address of a face in the tiled Z slices of a scatter texture.\nvec2 scatterPixel(ivec3 idx) {\n    int row = idx.z / u_columns;\n    ivec2 tile = ivec2(idx.z - row * u_columns, row);\n    return vec2(tile * u_count.xy + idx.xy);\n}\n\n\nfloat average(sampler2D sums, vec2 here, vec2 below, bool hasBelow) {\n    vec2 total = texture2D(sums, here).rg;\n    if (hasBelow) total += texture2D(sums, below).ba;\n    return total.y > 0.0 ? total.x / total.y : 0.0;\n}\n\nvoid main() {\n    ivec3 idx = UVtoXYZ(f_uv, u_texLength, u_count);\n    if (idx.z >= u_count.z) {\n        gl_FragColor = vec4(0.0);\n        return;\n    }\n    // A face receives low-Z contributions in RG and high-Z contributions\n    // from the preceding slice in BA. Normalize only after joining them.\n    vec2 here = (scatterPixel(idx) + 0.5) * u_invSize;\n    vec2 below = (scatterPixel(idx - ivec3(0, 0, 1)) + 0.5) * u_invSize;\n    gl_FragColor = vec4(average(u_sumX, here, below, idx.z > 0),\n                        average(u_sumY, here, below, idx.z > 0),\n                        average(u_sumZ, here, below, idx.z > 0), 0.0);\n}\n"
 
 /***/ }),
 /* 23 */
@@ -45769,7 +45559,7 @@
 /* 28 */
 /***/ (function(module, exports) {
 
-	module.exports = "precision highp float;\n\nuniform sampler2D u_input;\nuniform float u_inputSize;\nuniform float u_outputSize;\nuniform int u_product;\nvarying vec2 f_uv;\n\n// Sum 8x8 tiles into successively smaller 32-bit textures. The first\n// level forms the dot product from PCG channels (p, r, z or As, s).\n// Inactive rows and texture padding are zeroed by the pressure passes.\nvoid main() {\n    vec2 start = 8.0 * floor(f_uv * u_outputSize);\n    float sum = 0.0;\n    for (int y = 0; y < 8; ++y) {\n        for (int x = 0; x < 8; ++x) {\n            vec2 pos = start + vec2(x, y);\n            if (pos.x < u_inputSize && pos.y < u_inputSize) {\n                vec4 v = texture2D(u_input, (pos + 0.5) / u_inputSize);\n                if (u_product == 1) sum += v.y * v.y;\n                else if (u_product == 2) sum += v.y * v.z;\n                else if (u_product == 3) sum += v.w * v.z;\n                else sum += v.x;\n            }\n        }\n    }\n    gl_FragColor = vec4(sum, 0.0, 0.0, 0.0);\n}\n"
+	module.exports = "precision highp float;\n\nuniform sampler2D u_input;\nuniform float u_inputSize;\nuniform int u_product;\n\n// Sum tiles into successively smaller 32-bit textures. The first\n// level forms the dot product from PCG channels (p, r, z or As, s).\n// Inactive rows and texture padding are zeroed by the pressure passes.\nvoid main() {\n    vec2 start = float(TILE) * floor(gl_FragCoord.xy);\n    float sum = 0.0;\n    for (int y = 0; y < TILE; ++y) {\n        for (int x = 0; x < TILE; ++x) {\n            vec2 pos = start + vec2(x, y);\n            if (pos.x < u_inputSize && pos.y < u_inputSize) {\n                vec4 v = texture2D(u_input, (pos + 0.5) / u_inputSize);\n                if (u_product == 1) sum += v.y * v.y;\n                else if (u_product == 2) sum += v.y * v.z;\n                else if (u_product == 3) sum += v.w * v.z;\n                else sum += v.x;\n            }\n        }\n    }\n    gl_FragColor = vec4(sum, 0.0, 0.0, 0.0);\n}\n"
 
 /***/ }),
 /* 29 */
@@ -45793,83 +45583,65 @@
 /* 32 */
 /***/ (function(module, exports) {
 
-	module.exports = "precision highp float;\n\nuniform sampler2D u_pcg;\nuniform sampler2D u_A;\nuniform int u_step;\nuniform int u_texLength;\nuniform ivec3 u_count;\nuniform bool u_setS;\nvarying vec2 f_uv;\n\nivec3 toXYZ(int idx, ivec3 count) {\n    int z = idx / (count.x * count.y);\n    int y = (idx - z * (count.x * count.y)) / count.x;\n    int x = idx - y * count.x - z * (count.x * count.y);\n\n    return ivec3(x,y,z);\n}\n\nint toFlat(ivec3 idx, ivec3 count) {\n    return idx.x + idx.y * count.x + idx.z * count.x * count.y;\n}\n\nivec3 UVtoXYZ(vec2 uv, int texLength, ivec3 count) {\n    ivec2 pIdx = ivec2(floor(float(texLength) * uv));\n    int idx = pIdx.x + pIdx.y * texLength;\n    return toXYZ(idx, count);\n}\n\nvec2 XYZtoUV(ivec3 idx, int texLength, ivec3 count) {\n    int i = toFlat(idx, count);\n    int v = i / texLength;\n    int u = i - v * texLength;\n    return (vec2(u, v) + 0.5) / float(texLength);\n}\n\nvec4 gridAt(sampler2D grid, ivec3 idx, ivec3 count, int texLength) {\n    vec2 uv = XYZtoUV(idx, texLength, count);\n    \n    return texture2D(grid, uv);\n}\n\nfloat gridComponentAt(sampler2D grid, ivec3 idx, ivec3 count, int texLength, int c) {\n    vec2 uv = XYZtoUV(idx, texLength, count);\n    \n    if (c == 0) return texture2D(grid, uv)[0];\n    if (c == 1) return texture2D(grid, uv)[1];\n    if (c == 2) return texture2D(grid, uv)[2];\n    if (c == 3) return texture2D(grid, uv)[3];\n    return 0.0;\n}\n\nbool checkIdx(ivec3 idx, ivec3 count) {\n    return all(greaterThanEqual(idx, ivec3(0,0,0))) && all(lessThan(idx, count));\n}\n\nivec3 clampIdx(ivec3 idx, ivec3 low, ivec3 high) {\n    return ivec3(clamp(vec3(idx), vec3(low), vec3(high)));\n}\n\nvec3 fractionalIndexOf(vec3 pos, vec3 min, float cellSize) {\n    return (pos - min) / cellSize;\n}\n\nivec3 indexOf(vec3 pos, vec3 min, float cellSize) {\n    return ivec3(floor(fractionalIndexOf(pos, min, cellSize)));\n}\n\nvec3 positionOf(ivec3 idx, vec3 min, float cellSize) {\n    return vec3(idx)*cellSize + min;\n}\n\n// Scatter and gather must clamp to the same staggered face lattice.\nvec3 faceIndex(vec3 pos, vec3 min, vec3 offset, ivec3 count, float cellSize) {\n    vec3 fIdx = fractionalIndexOf(pos, min, cellSize) + offset;\n    return clamp(fIdx, vec3(0.0), vec3(count - 1) - ceil(abs(offset)));\n}\n\nvec4 gridInterpolate(sampler2D grid, vec3 pos, vec3 min, vec3 offset, ivec3 count, int texLength, float cellSize) {\n    \n    vec3 fIdx = faceIndex(pos, min, offset, count, cellSize);\n    vec3 l = floor(fIdx);\n    vec3 U = ceil(fIdx);\n\n    vec4 lll = gridAt(grid, ivec3(l.x, l.y, l.z), count, texLength);\n    vec4 llU = gridAt(grid, ivec3(l.x, l.y, U.z), count, texLength);\n    vec4 lUl = gridAt(grid, ivec3(l.x, U.y, l.z), count, texLength);\n    vec4 lUU = gridAt(grid, ivec3(l.x, U.y, U.z), count, texLength);\n    vec4 Ull = gridAt(grid, ivec3(U.x, l.y, l.z), count, texLength);\n    vec4 UlU = gridAt(grid, ivec3(U.x, l.y, U.z), count, texLength);\n    vec4 UUl = gridAt(grid, ivec3(U.x, U.y, l.z), count, texLength);\n    vec4 UUU = gridAt(grid, ivec3(U.x, U.y, U.z), count, texLength);\n\n    vec4 k1 = l.z == U.z ? lll : (U.z - fIdx.z) * lll + (fIdx.z - l.z) * llU;\n    vec4 k2 = l.z == U.z ? lUl : (U.z - fIdx.z) * lUl + (fIdx.z - l.z) * lUU;\n    vec4 k3 = l.z == U.z ? Ull : (U.z - fIdx.z) * Ull + (fIdx.z - l.z) * UlU;\n    vec4 k4 = l.z == U.z ? UUl : (U.z - fIdx.z) * UUl + (fIdx.z - l.z) * UUU;\n\n    vec4 j1 = l.y == U.y ? k1 : (U.y - fIdx.y) * k1 + (fIdx.y - l.y) * k2;\n    vec4 j2 = l.y == U.y ? k3 : (U.y - fIdx.y) * k3 + (fIdx.y - l.y) * k4;\n\n    return l.x == U.x ? j1 : (U.x - fIdx.x) * j1 + (fIdx.x - l.x) * j2;\n}\n\nfloat gridComponentInterpolate(sampler2D grid, vec3 pos, vec3 min, vec3 offset, ivec3 count, int texLength, float cellSize, int c) {\n    \n    vec3 fIdx = faceIndex(pos, min, offset, count, cellSize);\n    vec3 l = floor(fIdx);\n    vec3 U = ceil(fIdx);\n\n    float lll = gridComponentAt(grid, ivec3(l.x, l.y, l.z), count, texLength, c);\n    float llU = gridComponentAt(grid, ivec3(l.x, l.y, U.z), count, texLength, c);\n    float lUl = gridComponentAt(grid, ivec3(l.x, U.y, l.z), count, texLength, c);\n    float lUU = gridComponentAt(grid, ivec3(l.x, U.y, U.z), count, texLength, c);\n    float Ull = gridComponentAt(grid, ivec3(U.x, l.y, l.z), count, texLength, c);\n    float UlU = gridComponentAt(grid, ivec3(U.x, l.y, U.z), count, texLength, c);\n    float UUl = gridComponentAt(grid, ivec3(U.x, U.y, l.z), count, texLength, c);\n    float UUU = gridComponentAt(grid, ivec3(U.x, U.y, U.z), count, texLength, c);\n\n    float k1 = l.z == U.z ? lll : (U.z - fIdx.z) * lll + (fIdx.z - l.z) * llU;\n    float k2 = l.z == U.z ? lUl : (U.z - fIdx.z) * lUl + (fIdx.z - l.z) * lUU;\n    float k3 = l.z == U.z ? Ull : (U.z - fIdx.z) * Ull + (fIdx.z - l.z) * UlU;\n    float k4 = l.z == U.z ? UUl : (U.z - fIdx.z) * UUl + (fIdx.z - l.z) * UUU;\n\n    float j1 = l.y == U.y ? k1 : (U.y - fIdx.y) * k1 + (fIdx.y - l.y) * k2;\n    float j2 = l.y == U.y ? k3 : (U.y - fIdx.y) * k3 + (fIdx.y - l.y) * k4;\n\n    return l.x == U.x ? j1 : (U.x - fIdx.x) * j1 + (fIdx.x - l.x) * j2;\n}\n\n// H = I - L D^-1. The stored off-diagonals point in the positive directions.\n// For H, read the entry and the diagonal from the preceding row.\nfloat lowerTerm(ivec3 neighbor, int axis) {\n    if (!checkIdx(neighbor, u_count - 1)) return 0.0;\n    vec2 uv = XYZtoUV(neighbor, u_texLength, u_count);\n    vec4 row = texture2D(u_A, uv);\n    float a = axis == 0 ? row.x : (axis == 1 ? row.y : row.z);\n    return a * texture2D(u_pcg, uv).z / max(row.w, 1.0);\n}\n\nvoid main() {\n    ivec3 idx = UVtoXYZ(f_uv, u_texLength, u_count);\n    vec4 curr = texture2D(u_pcg, f_uv);\n    vec4 row = texture2D(u_A, f_uv);\n    if (row.w == 0.0) {\n        gl_FragColor = vec4(0.0);\n        return;\n    }\n\n    if (u_step == 0) {\n        // H^T r uses the current row's diagonal. The positive boundary\n        // faces occupy allocated padding, and their coefficients are zero.\n        vec3 r = vec3(gridAt(u_pcg, idx + ivec3(1,0,0), u_count, u_texLength).y,\n                      gridAt(u_pcg, idx + ivec3(0,1,0), u_count, u_texLength).y,\n                      gridAt(u_pcg, idx + ivec3(0,0,1), u_count, u_texLength).y);\n        curr.z = curr.y - dot(row.xyz, r) / row.w;\n    } else {\n        // H (H^T r). Only the initial application initializes s.\n        curr.z -= lowerTerm(idx - ivec3(1,0,0), 0)\n                + lowerTerm(idx - ivec3(0,1,0), 1)\n                + lowerTerm(idx - ivec3(0,0,1), 2);\n        if (u_setS) curr.w = curr.z;\n    }\n    gl_FragColor = curr;\n}\n"
+	module.exports = "precision highp float;\n\nuniform sampler2D u_pcg;\nuniform sampler2D u_pre;\nuniform ivec3 u_count;\nuniform int u_texLength;\nuniform int u_step;\nvarying vec2 f_uv;\n\nivec3 toXYZ(int idx, ivec3 count) {\n    int z = idx / (count.x * count.y);\n    int y = (idx - z * (count.x * count.y)) / count.x;\n    int x = idx - y * count.x - z * (count.x * count.y);\n\n    return ivec3(x,y,z);\n}\n\nint toFlat(ivec3 idx, ivec3 count) {\n    return idx.x + idx.y * count.x + idx.z * count.x * count.y;\n}\n\nivec3 UVtoXYZ(vec2 uv, int texLength, ivec3 count) {\n    ivec2 pIdx = ivec2(floor(float(texLength) * uv));\n    int idx = pIdx.x + pIdx.y * texLength;\n    return toXYZ(idx, count);\n}\n\nvec2 XYZtoUV(ivec3 idx, int texLength, ivec3 count) {\n    int i = toFlat(idx, count);\n    int v = i / texLength;\n    int u = i - v * texLength;\n    return (vec2(u, v) + 0.5) / float(texLength);\n}\n\nvec4 gridAt(sampler2D grid, ivec3 idx, ivec3 count, int texLength) {\n    vec2 uv = XYZtoUV(idx, texLength, count);\n    \n    return texture2D(grid, uv);\n}\n\nfloat gridComponentAt(sampler2D grid, ivec3 idx, ivec3 count, int texLength, int c) {\n    vec2 uv = XYZtoUV(idx, texLength, count);\n    \n    if (c == 0) return texture2D(grid, uv)[0];\n    if (c == 1) return texture2D(grid, uv)[1];\n    if (c == 2) return texture2D(grid, uv)[2];\n    if (c == 3) return texture2D(grid, uv)[3];\n    return 0.0;\n}\n\nbool checkIdx(ivec3 idx, ivec3 count) {\n    return all(greaterThanEqual(idx, ivec3(0,0,0))) && all(lessThan(idx, count));\n}\n\nivec3 clampIdx(ivec3 idx, ivec3 low, ivec3 high) {\n    return ivec3(clamp(vec3(idx), vec3(low), vec3(high)));\n}\n\nvec3 fractionalIndexOf(vec3 pos, vec3 min, float cellSize) {\n    return (pos - min) / cellSize;\n}\n\nivec3 indexOf(vec3 pos, vec3 min, float cellSize) {\n    return ivec3(floor(fractionalIndexOf(pos, min, cellSize)));\n}\n\nvec3 positionOf(ivec3 idx, vec3 min, float cellSize) {\n    return vec3(idx)*cellSize + min;\n}\n\n// Scatter and gather must clamp to the same staggered face lattice.\nvec3 faceIndex(vec3 pos, vec3 min, vec3 offset, ivec3 count, float cellSize) {\n    vec3 fIdx = fractionalIndexOf(pos, min, cellSize) + offset;\n    return clamp(fIdx, vec3(0.0), vec3(count - 1) - ceil(abs(offset)));\n}\n\nvec4 gridInterpolate(sampler2D grid, vec3 pos, vec3 min, vec3 offset, ivec3 count, int texLength, float cellSize) {\n    \n    vec3 fIdx = faceIndex(pos, min, offset, count, cellSize);\n    vec3 l = floor(fIdx);\n    vec3 U = ceil(fIdx);\n\n    vec4 lll = gridAt(grid, ivec3(l.x, l.y, l.z), count, texLength);\n    vec4 llU = gridAt(grid, ivec3(l.x, l.y, U.z), count, texLength);\n    vec4 lUl = gridAt(grid, ivec3(l.x, U.y, l.z), count, texLength);\n    vec4 lUU = gridAt(grid, ivec3(l.x, U.y, U.z), count, texLength);\n    vec4 Ull = gridAt(grid, ivec3(U.x, l.y, l.z), count, texLength);\n    vec4 UlU = gridAt(grid, ivec3(U.x, l.y, U.z), count, texLength);\n    vec4 UUl = gridAt(grid, ivec3(U.x, U.y, l.z), count, texLength);\n    vec4 UUU = gridAt(grid, ivec3(U.x, U.y, U.z), count, texLength);\n\n    vec4 k1 = l.z == U.z ? lll : (U.z - fIdx.z) * lll + (fIdx.z - l.z) * llU;\n    vec4 k2 = l.z == U.z ? lUl : (U.z - fIdx.z) * lUl + (fIdx.z - l.z) * lUU;\n    vec4 k3 = l.z == U.z ? Ull : (U.z - fIdx.z) * Ull + (fIdx.z - l.z) * UlU;\n    vec4 k4 = l.z == U.z ? UUl : (U.z - fIdx.z) * UUl + (fIdx.z - l.z) * UUU;\n\n    vec4 j1 = l.y == U.y ? k1 : (U.y - fIdx.y) * k1 + (fIdx.y - l.y) * k2;\n    vec4 j2 = l.y == U.y ? k3 : (U.y - fIdx.y) * k3 + (fIdx.y - l.y) * k4;\n\n    return l.x == U.x ? j1 : (U.x - fIdx.x) * j1 + (fIdx.x - l.x) * j2;\n}\n\nfloat gridComponentInterpolate(sampler2D grid, vec3 pos, vec3 min, vec3 offset, ivec3 count, int texLength, float cellSize, int c) {\n    \n    vec3 fIdx = faceIndex(pos, min, offset, count, cellSize);\n    vec3 l = floor(fIdx);\n    vec3 U = ceil(fIdx);\n\n    float lll = gridComponentAt(grid, ivec3(l.x, l.y, l.z), count, texLength, c);\n    float llU = gridComponentAt(grid, ivec3(l.x, l.y, U.z), count, texLength, c);\n    float lUl = gridComponentAt(grid, ivec3(l.x, U.y, l.z), count, texLength, c);\n    float lUU = gridComponentAt(grid, ivec3(l.x, U.y, U.z), count, texLength, c);\n    float Ull = gridComponentAt(grid, ivec3(U.x, l.y, l.z), count, texLength, c);\n    float UlU = gridComponentAt(grid, ivec3(U.x, l.y, U.z), count, texLength, c);\n    float UUl = gridComponentAt(grid, ivec3(U.x, U.y, l.z), count, texLength, c);\n    float UUU = gridComponentAt(grid, ivec3(U.x, U.y, U.z), count, texLength, c);\n\n    float k1 = l.z == U.z ? lll : (U.z - fIdx.z) * lll + (fIdx.z - l.z) * llU;\n    float k2 = l.z == U.z ? lUl : (U.z - fIdx.z) * lUl + (fIdx.z - l.z) * lUU;\n    float k3 = l.z == U.z ? Ull : (U.z - fIdx.z) * Ull + (fIdx.z - l.z) * UlU;\n    float k4 = l.z == U.z ? UUl : (U.z - fIdx.z) * UUl + (fIdx.z - l.z) * UUU;\n\n    float j1 = l.y == U.y ? k1 : (U.y - fIdx.y) * k1 + (fIdx.y - l.y) * k2;\n    float j2 = l.y == U.y ? k3 : (U.y - fIdx.y) * k3 + (fIdx.y - l.y) * k4;\n\n    return l.x == U.x ? j1 : (U.x - fIdx.x) * j1 + (fIdx.x - l.x) * j2;\n}\n\nfloat neighborValue(ivec3 cell) {\n    if (!checkIdx(cell, u_count - 1)) return 0.0;\n    vec2 uv = XYZtoUV(cell, u_texLength, u_count);\n    vec4 neighbor = texture2D(u_pcg, uv);\n    // Nonfluid cells have zero inverse pivot and zero intermediate value.\n    return u_step == 0 ? neighbor.y * texture2D(u_pre, uv).x : neighbor.z;\n}\n\nvoid main() {\n    vec4 curr = texture2D(u_pcg, f_uv);\n    vec2 factor = texture2D(u_pre, f_uv).xy;\n    if (factor.x == 0.0) {\n        gl_FragColor = vec4(0.0);\n        return;\n    }\n\n    // Forward solve and diagonal scaling, then backward substitution.\n    // Red values in the first pass depend only on their own residual.\n    bool black = factor.y == 1.0;\n    if (u_step == 0) curr.z = curr.y * factor.x;\n    if (black == (u_step == 0)) {\n        ivec3 idx = UVtoXYZ(f_uv, u_texLength, u_count);\n        float sum = neighborValue(idx - ivec3(1,0,0)) + neighborValue(idx + ivec3(1,0,0))\n                  + neighborValue(idx - ivec3(0,1,0)) + neighborValue(idx + ivec3(0,1,0))\n                  + neighborValue(idx - ivec3(0,0,1)) + neighborValue(idx + ivec3(0,0,1));\n        curr.z += factor.x * sum;\n    }\n    gl_FragColor = curr;\n}\n"
 
 /***/ }),
 /* 33 */
 /***/ (function(module, exports) {
 
-	module.exports = "precision highp float;\n\nuniform sampler2D u_pcg;\nuniform sampler2D u_pre;\nuniform ivec3 u_count;\nuniform int u_texLength;\nuniform int u_step;\nuniform bool u_setS;\nvarying vec2 f_uv;\n\nivec3 toXYZ(int idx, ivec3 count) {\n    int z = idx / (count.x * count.y);\n    int y = (idx - z * (count.x * count.y)) / count.x;\n    int x = idx - y * count.x - z * (count.x * count.y);\n\n    return ivec3(x,y,z);\n}\n\nint toFlat(ivec3 idx, ivec3 count) {\n    return idx.x + idx.y * count.x + idx.z * count.x * count.y;\n}\n\nivec3 UVtoXYZ(vec2 uv, int texLength, ivec3 count) {\n    ivec2 pIdx = ivec2(floor(float(texLength) * uv));\n    int idx = pIdx.x + pIdx.y * texLength;\n    return toXYZ(idx, count);\n}\n\nvec2 XYZtoUV(ivec3 idx, int texLength, ivec3 count) {\n    int i = toFlat(idx, count);\n    int v = i / texLength;\n    int u = i - v * texLength;\n    return (vec2(u, v) + 0.5) / float(texLength);\n}\n\nvec4 gridAt(sampler2D grid, ivec3 idx, ivec3 count, int texLength) {\n    vec2 uv = XYZtoUV(idx, texLength, count);\n    \n    return texture2D(grid, uv);\n}\n\nfloat gridComponentAt(sampler2D grid, ivec3 idx, ivec3 count, int texLength, int c) {\n    vec2 uv = XYZtoUV(idx, texLength, count);\n    \n    if (c == 0) return texture2D(grid, uv)[0];\n    if (c == 1) return texture2D(grid, uv)[1];\n    if (c == 2) return texture2D(grid, uv)[2];\n    if (c == 3) return texture2D(grid, uv)[3];\n    return 0.0;\n}\n\nbool checkIdx(ivec3 idx, ivec3 count) {\n    return all(greaterThanEqual(idx, ivec3(0,0,0))) && all(lessThan(idx, count));\n}\n\nivec3 clampIdx(ivec3 idx, ivec3 low, ivec3 high) {\n    return ivec3(clamp(vec3(idx), vec3(low), vec3(high)));\n}\n\nvec3 fractionalIndexOf(vec3 pos, vec3 min, float cellSize) {\n    return (pos - min) / cellSize;\n}\n\nivec3 indexOf(vec3 pos, vec3 min, float cellSize) {\n    return ivec3(floor(fractionalIndexOf(pos, min, cellSize)));\n}\n\nvec3 positionOf(ivec3 idx, vec3 min, float cellSize) {\n    return vec3(idx)*cellSize + min;\n}\n\n// Scatter and gather must clamp to the same staggered face lattice.\nvec3 faceIndex(vec3 pos, vec3 min, vec3 offset, ivec3 count, float cellSize) {\n    vec3 fIdx = fractionalIndexOf(pos, min, cellSize) + offset;\n    return clamp(fIdx, vec3(0.0), vec3(count - 1) - ceil(abs(offset)));\n}\n\nvec4 gridInterpolate(sampler2D grid, vec3 pos, vec3 min, vec3 offset, ivec3 count, int texLength, float cellSize) {\n    \n    vec3 fIdx = faceIndex(pos, min, offset, count, cellSize);\n    vec3 l = floor(fIdx);\n    vec3 U = ceil(fIdx);\n\n    vec4 lll = gridAt(grid, ivec3(l.x, l.y, l.z), count, texLength);\n    vec4 llU = gridAt(grid, ivec3(l.x, l.y, U.z), count, texLength);\n    vec4 lUl = gridAt(grid, ivec3(l.x, U.y, l.z), count, texLength);\n    vec4 lUU = gridAt(grid, ivec3(l.x, U.y, U.z), count, texLength);\n    vec4 Ull = gridAt(grid, ivec3(U.x, l.y, l.z), count, texLength);\n    vec4 UlU = gridAt(grid, ivec3(U.x, l.y, U.z), count, texLength);\n    vec4 UUl = gridAt(grid, ivec3(U.x, U.y, l.z), count, texLength);\n    vec4 UUU = gridAt(grid, ivec3(U.x, U.y, U.z), count, texLength);\n\n    vec4 k1 = l.z == U.z ? lll : (U.z - fIdx.z) * lll + (fIdx.z - l.z) * llU;\n    vec4 k2 = l.z == U.z ? lUl : (U.z - fIdx.z) * lUl + (fIdx.z - l.z) * lUU;\n    vec4 k3 = l.z == U.z ? Ull : (U.z - fIdx.z) * Ull + (fIdx.z - l.z) * UlU;\n    vec4 k4 = l.z == U.z ? UUl : (U.z - fIdx.z) * UUl + (fIdx.z - l.z) * UUU;\n\n    vec4 j1 = l.y == U.y ? k1 : (U.y - fIdx.y) * k1 + (fIdx.y - l.y) * k2;\n    vec4 j2 = l.y == U.y ? k3 : (U.y - fIdx.y) * k3 + (fIdx.y - l.y) * k4;\n\n    return l.x == U.x ? j1 : (U.x - fIdx.x) * j1 + (fIdx.x - l.x) * j2;\n}\n\nfloat gridComponentInterpolate(sampler2D grid, vec3 pos, vec3 min, vec3 offset, ivec3 count, int texLength, float cellSize, int c) {\n    \n    vec3 fIdx = faceIndex(pos, min, offset, count, cellSize);\n    vec3 l = floor(fIdx);\n    vec3 U = ceil(fIdx);\n\n    float lll = gridComponentAt(grid, ivec3(l.x, l.y, l.z), count, texLength, c);\n    float llU = gridComponentAt(grid, ivec3(l.x, l.y, U.z), count, texLength, c);\n    float lUl = gridComponentAt(grid, ivec3(l.x, U.y, l.z), count, texLength, c);\n    float lUU = gridComponentAt(grid, ivec3(l.x, U.y, U.z), count, texLength, c);\n    float Ull = gridComponentAt(grid, ivec3(U.x, l.y, l.z), count, texLength, c);\n    float UlU = gridComponentAt(grid, ivec3(U.x, l.y, U.z), count, texLength, c);\n    float UUl = gridComponentAt(grid, ivec3(U.x, U.y, l.z), count, texLength, c);\n    float UUU = gridComponentAt(grid, ivec3(U.x, U.y, U.z), count, texLength, c);\n\n    float k1 = l.z == U.z ? lll : (U.z - fIdx.z) * lll + (fIdx.z - l.z) * llU;\n    float k2 = l.z == U.z ? lUl : (U.z - fIdx.z) * lUl + (fIdx.z - l.z) * lUU;\n    float k3 = l.z == U.z ? Ull : (U.z - fIdx.z) * Ull + (fIdx.z - l.z) * UlU;\n    float k4 = l.z == U.z ? UUl : (U.z - fIdx.z) * UUl + (fIdx.z - l.z) * UUU;\n\n    float j1 = l.y == U.y ? k1 : (U.y - fIdx.y) * k1 + (fIdx.y - l.y) * k2;\n    float j2 = l.y == U.y ? k3 : (U.y - fIdx.y) * k3 + (fIdx.y - l.y) * k4;\n\n    return l.x == U.x ? j1 : (U.x - fIdx.x) * j1 + (fIdx.x - l.x) * j2;\n}\n\nfloat neighborValue(ivec3 cell) {\n    if (!checkIdx(cell, u_count - 1)) return 0.0;\n    vec2 uv = XYZtoUV(cell, u_texLength, u_count);\n    vec4 neighbor = texture2D(u_pcg, uv);\n    // Nonfluid cells have zero inverse pivot and zero intermediate value.\n    return u_step == 0 ? neighbor.y * texture2D(u_pre, uv).x : neighbor.z;\n}\n\nvoid main() {\n    vec4 curr = texture2D(u_pcg, f_uv);\n    vec2 factor = texture2D(u_pre, f_uv).xy;\n    if (factor.x == 0.0) {\n        gl_FragColor = vec4(0.0);\n        return;\n    }\n\n    // Forward solve and diagonal scaling, then backward substitution.\n    // Red values in the first pass depend only on their own residual.\n    bool black = factor.y == 1.0;\n    if (u_step == 0) curr.z = curr.y * factor.x;\n    if (black == (u_step == 0)) {\n        ivec3 idx = UVtoXYZ(f_uv, u_texLength, u_count);\n        float sum = neighborValue(idx - ivec3(1,0,0)) + neighborValue(idx + ivec3(1,0,0))\n                  + neighborValue(idx - ivec3(0,1,0)) + neighborValue(idx + ivec3(0,1,0))\n                  + neighborValue(idx - ivec3(0,0,1)) + neighborValue(idx + ivec3(0,0,1));\n        curr.z += factor.x * sum;\n    }\n    if (u_step == 1 && u_setS) curr.w = curr.z;\n    gl_FragColor = curr;\n}\n"
+	module.exports = "attribute vec2 v_pos;\nuniform bool u_initial;\nuniform sampler2D u_numerator;\nuniform sampler2D u_denominator;\nvarying vec2 f_uv;\nvarying float f_ratio;\n\n// Each vertex sees the same tile sums, so the ratio is constant over the\n// quad. The two updates use alpha = sigma / sAs and beta = next / sigma.\nvoid main() {\n    f_uv = v_pos * 0.5 + 0.5;\n    gl_Position = vec4(v_pos, 0.0, 1.0);\n    if (u_initial) {\n        f_ratio = 0.0;\n        return;\n    }\n    vec2 sum = vec2(0.0);\n    for (int y = 0; y < SIZE; ++y) {\n        for (int x = 0; x < SIZE; ++x) {\n            vec2 uv = (vec2(x, y) + 0.5) / float(SIZE);\n            sum += vec2(texture2D(u_numerator, uv).x, texture2D(u_denominator, uv).x);\n        }\n    }\n    f_ratio = sum.x > 0.0 && sum.y > 0.0 ? sum.x / sum.y : 0.0;\n}\n"
 
 /***/ }),
 /* 34 */
 /***/ (function(module, exports) {
 
-	module.exports = "\nattribute float v_id;\nuniform ivec3 u_count;\nuniform int u_texLength;\nuniform sampler2D u_pcg;\nvarying vec4 val;\nvarying float keep;\nuniform bool u_preconditioned;\n\nivec3 toXYZ(int idx, ivec3 count) {\n    int z = idx / (count.x * count.y);\n    int y = (idx - z * (count.x * count.y)) / count.x;\n    int x = idx - y * count.x - z * (count.x * count.y);\n\n    return ivec3(x,y,z);\n}\n\nint toFlat(ivec3 idx, ivec3 count) {\n    return idx.x + idx.y * count.x + idx.z * count.x * count.y;\n}\n\nivec3 UVtoXYZ(vec2 uv, int texLength, ivec3 count) {\n    ivec2 pIdx = ivec2(floor(float(texLength) * uv));\n    int idx = pIdx.x + pIdx.y * texLength;\n    return toXYZ(idx, count);\n}\n\nvec2 XYZtoUV(ivec3 idx, int texLength, ivec3 count) {\n    int i = toFlat(idx, count);\n    int v = i / texLength;\n    int u = i - v * texLength;\n    return (vec2(u, v) + 0.5) / float(texLength);\n}\n\nvec4 gridAt(sampler2D grid, ivec3 idx, ivec3 count, int texLength) {\n    vec2 uv = XYZtoUV(idx, texLength, count);\n    \n    return texture2D(grid, uv);\n}\n\nfloat gridComponentAt(sampler2D grid, ivec3 idx, ivec3 count, int texLength, int c) {\n    vec2 uv = XYZtoUV(idx, texLength, count);\n    \n    if (c == 0) return texture2D(grid, uv)[0];\n    if (c == 1) return texture2D(grid, uv)[1];\n    if (c == 2) return texture2D(grid, uv)[2];\n    if (c == 3) return texture2D(grid, uv)[3];\n    return 0.0;\n}\n\nbool checkIdx(ivec3 idx, ivec3 count) {\n    return all(greaterThanEqual(idx, ivec3(0,0,0))) && all(lessThan(idx, count));\n}\n\nivec3 clampIdx(ivec3 idx, ivec3 low, ivec3 high) {\n    return ivec3(clamp(vec3(idx), vec3(low), vec3(high)));\n}\n\nvec3 fractionalIndexOf(vec3 pos, vec3 min, float cellSize) {\n    return (pos - min) / cellSize;\n}\n\nivec3 indexOf(vec3 pos, vec3 min, float cellSize) {\n    return ivec3(floor(fractionalIndexOf(pos, min, cellSize)));\n}\n\nvec3 positionOf(ivec3 idx, vec3 min, float cellSize) {\n    return vec3(idx)*cellSize + min;\n}\n\n// Scatter and gather must clamp to the same staggered face lattice.\nvec3 faceIndex(vec3 pos, vec3 min, vec3 offset, ivec3 count, float cellSize) {\n    vec3 fIdx = fractionalIndexOf(pos, min, cellSize) + offset;\n    return clamp(fIdx, vec3(0.0), vec3(count - 1) - ceil(abs(offset)));\n}\n\nvec4 gridInterpolate(sampler2D grid, vec3 pos, vec3 min, vec3 offset, ivec3 count, int texLength, float cellSize) {\n    \n    vec3 fIdx = faceIndex(pos, min, offset, count, cellSize);\n    vec3 l = floor(fIdx);\n    vec3 U = ceil(fIdx);\n\n    vec4 lll = gridAt(grid, ivec3(l.x, l.y, l.z), count, texLength);\n    vec4 llU = gridAt(grid, ivec3(l.x, l.y, U.z), count, texLength);\n    vec4 lUl = gridAt(grid, ivec3(l.x, U.y, l.z), count, texLength);\n    vec4 lUU = gridAt(grid, ivec3(l.x, U.y, U.z), count, texLength);\n    vec4 Ull = gridAt(grid, ivec3(U.x, l.y, l.z), count, texLength);\n    vec4 UlU = gridAt(grid, ivec3(U.x, l.y, U.z), count, texLength);\n    vec4 UUl = gridAt(grid, ivec3(U.x, U.y, l.z), count, texLength);\n    vec4 UUU = gridAt(grid, ivec3(U.x, U.y, U.z), count, texLength);\n\n    vec4 k1 = l.z == U.z ? lll : (U.z - fIdx.z) * lll + (fIdx.z - l.z) * llU;\n    vec4 k2 = l.z == U.z ? lUl : (U.z - fIdx.z) * lUl + (fIdx.z - l.z) * lUU;\n    vec4 k3 = l.z == U.z ? Ull : (U.z - fIdx.z) * Ull + (fIdx.z - l.z) * UlU;\n    vec4 k4 = l.z == U.z ? UUl : (U.z - fIdx.z) * UUl + (fIdx.z - l.z) * UUU;\n\n    vec4 j1 = l.y == U.y ? k1 : (U.y - fIdx.y) * k1 + (fIdx.y - l.y) * k2;\n    vec4 j2 = l.y == U.y ? k3 : (U.y - fIdx.y) * k3 + (fIdx.y - l.y) * k4;\n\n    return l.x == U.x ? j1 : (U.x - fIdx.x) * j1 + (fIdx.x - l.x) * j2;\n}\n\nfloat gridComponentInterpolate(sampler2D grid, vec3 pos, vec3 min, vec3 offset, ivec3 count, int texLength, float cellSize, int c) {\n    \n    vec3 fIdx = faceIndex(pos, min, offset, count, cellSize);\n    vec3 l = floor(fIdx);\n    vec3 U = ceil(fIdx);\n\n    float lll = gridComponentAt(grid, ivec3(l.x, l.y, l.z), count, texLength, c);\n    float llU = gridComponentAt(grid, ivec3(l.x, l.y, U.z), count, texLength, c);\n    float lUl = gridComponentAt(grid, ivec3(l.x, U.y, l.z), count, texLength, c);\n    float lUU = gridComponentAt(grid, ivec3(l.x, U.y, U.z), count, texLength, c);\n    float Ull = gridComponentAt(grid, ivec3(U.x, l.y, l.z), count, texLength, c);\n    float UlU = gridComponentAt(grid, ivec3(U.x, l.y, U.z), count, texLength, c);\n    float UUl = gridComponentAt(grid, ivec3(U.x, U.y, l.z), count, texLength, c);\n    float UUU = gridComponentAt(grid, ivec3(U.x, U.y, U.z), count, texLength, c);\n\n    float k1 = l.z == U.z ? lll : (U.z - fIdx.z) * lll + (fIdx.z - l.z) * llU;\n    float k2 = l.z == U.z ? lUl : (U.z - fIdx.z) * lUl + (fIdx.z - l.z) * lUU;\n    float k3 = l.z == U.z ? Ull : (U.z - fIdx.z) * Ull + (fIdx.z - l.z) * UlU;\n    float k4 = l.z == U.z ? UUl : (U.z - fIdx.z) * UUl + (fIdx.z - l.z) * UUU;\n\n    float j1 = l.y == U.y ? k1 : (U.y - fIdx.y) * k1 + (fIdx.y - l.y) * k2;\n    float j2 = l.y == U.y ? k3 : (U.y - fIdx.y) * k3 + (fIdx.y - l.y) * k4;\n\n    return l.x == U.x ? j1 : (U.x - fIdx.x) * j1 + (fIdx.x - l.x) * j2;\n}\n\nvoid main() {\n  gl_PointSize = 1.0;\n\n  int id = int(v_id);\n\n  ivec3 idx = toXYZ(id, u_count);\n\n  vec4 texVal = texture2D(u_pcg, XYZtoUV(idx, u_texLength, u_count));\n\n  keep = 1.0;\n\n  if (u_preconditioned) {\n    texVal[0] = texVal[1] * texVal[2];\n  } else {\n    texVal[0] = texVal[1] * texVal[1];\n  }\n  \n  val = texVal;\n\n  if (!checkIdx(idx, u_count-1)) val = vec4(0);\n\n  gl_Position = vec4(0,0,0,1);\n}"
+	module.exports = "precision highp float;\n\nuniform sampler2D u_pcg;\nvarying float f_ratio;\nvarying vec2 f_uv;\n\nvoid main() {\n    vec4 curr = texture2D(u_pcg, f_uv);\n    curr.x += f_ratio * curr.w;\n    curr.y -= f_ratio * curr.z;\n    gl_FragColor = curr;\n}\n"
 
 /***/ }),
 /* 35 */
 /***/ (function(module, exports) {
 
-	module.exports = "\nprecision highp float;\n\nvarying vec4 val;\nvarying float keep;\n\nvoid main() {\n  if (keep != 1.0) discard;\n  gl_FragColor = val;\n}"
+	module.exports = "precision highp float;\n\nuniform sampler2D u_pcg;\nuniform sampler2D u_A;\nvarying vec2 f_uv;\nvarying float f_ratio;\n\nuniform float u_width;\nuniform vec3 u_stride;\n\n// Use flattened half-texel centers throughout the stencil. Each axis has\n// a zero high-side padding cell, so stepping off a low face wraps into\n// padding in the preceding row or plane. Negative indices read the last\n// texel, which is also padding.\nfloat pressureIndex() {\n    return gl_FragCoord.x + floor(gl_FragCoord.y) * u_width;\n}\n\nvec2 pressureUV(float index) {\n    if (index < 0.0) return vec2(1.0);\n    float row = floor(index / u_width);\n    return vec2(index - row * u_width, row + 0.5) / u_width;\n}\n\n\n// Read the updated residual directly from (r, A*s). The initial application\n// uses alpha = 0 and the right-hand side already stored in r.\nfloat residual(float idx) {\n    vec4 state = texture2D(u_pcg, pressureUV(idx));\n    return state.y - f_ratio * state.z;\n}\n\n// q = H^T r. The positive boundary faces occupy allocated padding.\nfloat upper(float idx, vec4 row, float r) {\n    vec3 neighbors = vec3(residual(idx + u_stride.x),\n                          residual(idx + u_stride.y),\n                          residual(idx + u_stride.z));\n    return r - dot(row.xyz, neighbors) / row.w;\n}\n\n// Reconstruct the three preceding q values instead of storing a temporary grid.\nfloat lowerTerm(float idx) {\n    vec4 row = texture2D(u_A, pressureUV(idx));\n    if (row.w == 0.0) return 0.0;\n    return upper(idx, row, residual(idx)) / row.w;\n}\n\nvoid main() {\n    vec4 row = texture2D(u_A, f_uv);\n    if (row.w == 0.0) {\n        gl_FragColor = vec4(0.0);\n        return;\n    }\n    float idx = pressureIndex();\n    vec4 curr = texture2D(u_pcg, f_uv);\n    curr.x += f_ratio * curr.w;\n    curr.y -= f_ratio * curr.z;\n    // H = I - L D^-1, and every connected off-diagonal is -1.\n    curr.z = upper(idx, row, curr.y) + lowerTerm(idx - u_stride.x)\n           + lowerTerm(idx - u_stride.y) + lowerTerm(idx - u_stride.z);\n    gl_FragColor = curr;\n}\n"
 
 /***/ }),
 /* 36 */
 /***/ (function(module, exports) {
 
-	module.exports = "\nprecision highp float;\n\nuniform sampler2D u_A;\nuniform sampler2D u_pcg;\nuniform ivec3 u_count;\nuniform int u_texLength;\nuniform float u_scale;\n\nvarying vec2 f_uv;\n\nivec3 toXYZ(int idx, ivec3 count) {\n    int z = idx / (count.x * count.y);\n    int y = (idx - z * (count.x * count.y)) / count.x;\n    int x = idx - y * count.x - z * (count.x * count.y);\n\n    return ivec3(x,y,z);\n}\n\nint toFlat(ivec3 idx, ivec3 count) {\n    return idx.x + idx.y * count.x + idx.z * count.x * count.y;\n}\n\nivec3 UVtoXYZ(vec2 uv, int texLength, ivec3 count) {\n    ivec2 pIdx = ivec2(floor(float(texLength) * uv));\n    int idx = pIdx.x + pIdx.y * texLength;\n    return toXYZ(idx, count);\n}\n\nvec2 XYZtoUV(ivec3 idx, int texLength, ivec3 count) {\n    int i = toFlat(idx, count);\n    int v = i / texLength;\n    int u = i - v * texLength;\n    return (vec2(u, v) + 0.5) / float(texLength);\n}\n\nvec4 gridAt(sampler2D grid, ivec3 idx, ivec3 count, int texLength) {\n    vec2 uv = XYZtoUV(idx, texLength, count);\n    \n    return texture2D(grid, uv);\n}\n\nfloat gridComponentAt(sampler2D grid, ivec3 idx, ivec3 count, int texLength, int c) {\n    vec2 uv = XYZtoUV(idx, texLength, count);\n    \n    if (c == 0) return texture2D(grid, uv)[0];\n    if (c == 1) return texture2D(grid, uv)[1];\n    if (c == 2) return texture2D(grid, uv)[2];\n    if (c == 3) return texture2D(grid, uv)[3];\n    return 0.0;\n}\n\nbool checkIdx(ivec3 idx, ivec3 count) {\n    return all(greaterThanEqual(idx, ivec3(0,0,0))) && all(lessThan(idx, count));\n}\n\nivec3 clampIdx(ivec3 idx, ivec3 low, ivec3 high) {\n    return ivec3(clamp(vec3(idx), vec3(low), vec3(high)));\n}\n\nvec3 fractionalIndexOf(vec3 pos, vec3 min, float cellSize) {\n    return (pos - min) / cellSize;\n}\n\nivec3 indexOf(vec3 pos, vec3 min, float cellSize) {\n    return ivec3(floor(fractionalIndexOf(pos, min, cellSize)));\n}\n\nvec3 positionOf(ivec3 idx, vec3 min, float cellSize) {\n    return vec3(idx)*cellSize + min;\n}\n\n// Scatter and gather must clamp to the same staggered face lattice.\nvec3 faceIndex(vec3 pos, vec3 min, vec3 offset, ivec3 count, float cellSize) {\n    vec3 fIdx = fractionalIndexOf(pos, min, cellSize) + offset;\n    return clamp(fIdx, vec3(0.0), vec3(count - 1) - ceil(abs(offset)));\n}\n\nvec4 gridInterpolate(sampler2D grid, vec3 pos, vec3 min, vec3 offset, ivec3 count, int texLength, float cellSize) {\n    \n    vec3 fIdx = faceIndex(pos, min, offset, count, cellSize);\n    vec3 l = floor(fIdx);\n    vec3 U = ceil(fIdx);\n\n    vec4 lll = gridAt(grid, ivec3(l.x, l.y, l.z), count, texLength);\n    vec4 llU = gridAt(grid, ivec3(l.x, l.y, U.z), count, texLength);\n    vec4 lUl = gridAt(grid, ivec3(l.x, U.y, l.z), count, texLength);\n    vec4 lUU = gridAt(grid, ivec3(l.x, U.y, U.z), count, texLength);\n    vec4 Ull = gridAt(grid, ivec3(U.x, l.y, l.z), count, texLength);\n    vec4 UlU = gridAt(grid, ivec3(U.x, l.y, U.z), count, texLength);\n    vec4 UUl = gridAt(grid, ivec3(U.x, U.y, l.z), count, texLength);\n    vec4 UUU = gridAt(grid, ivec3(U.x, U.y, U.z), count, texLength);\n\n    vec4 k1 = l.z == U.z ? lll : (U.z - fIdx.z) * lll + (fIdx.z - l.z) * llU;\n    vec4 k2 = l.z == U.z ? lUl : (U.z - fIdx.z) * lUl + (fIdx.z - l.z) * lUU;\n    vec4 k3 = l.z == U.z ? Ull : (U.z - fIdx.z) * Ull + (fIdx.z - l.z) * UlU;\n    vec4 k4 = l.z == U.z ? UUl : (U.z - fIdx.z) * UUl + (fIdx.z - l.z) * UUU;\n\n    vec4 j1 = l.y == U.y ? k1 : (U.y - fIdx.y) * k1 + (fIdx.y - l.y) * k2;\n    vec4 j2 = l.y == U.y ? k3 : (U.y - fIdx.y) * k3 + (fIdx.y - l.y) * k4;\n\n    return l.x == U.x ? j1 : (U.x - fIdx.x) * j1 + (fIdx.x - l.x) * j2;\n}\n\nfloat gridComponentInterpolate(sampler2D grid, vec3 pos, vec3 min, vec3 offset, ivec3 count, int texLength, float cellSize, int c) {\n    \n    vec3 fIdx = faceIndex(pos, min, offset, count, cellSize);\n    vec3 l = floor(fIdx);\n    vec3 U = ceil(fIdx);\n\n    float lll = gridComponentAt(grid, ivec3(l.x, l.y, l.z), count, texLength, c);\n    float llU = gridComponentAt(grid, ivec3(l.x, l.y, U.z), count, texLength, c);\n    float lUl = gridComponentAt(grid, ivec3(l.x, U.y, l.z), count, texLength, c);\n    float lUU = gridComponentAt(grid, ivec3(l.x, U.y, U.z), count, texLength, c);\n    float Ull = gridComponentAt(grid, ivec3(U.x, l.y, l.z), count, texLength, c);\n    float UlU = gridComponentAt(grid, ivec3(U.x, l.y, U.z), count, texLength, c);\n    float UUl = gridComponentAt(grid, ivec3(U.x, U.y, l.z), count, texLength, c);\n    float UUU = gridComponentAt(grid, ivec3(U.x, U.y, U.z), count, texLength, c);\n\n    float k1 = l.z == U.z ? lll : (U.z - fIdx.z) * lll + (fIdx.z - l.z) * llU;\n    float k2 = l.z == U.z ? lUl : (U.z - fIdx.z) * lUl + (fIdx.z - l.z) * lUU;\n    float k3 = l.z == U.z ? Ull : (U.z - fIdx.z) * Ull + (fIdx.z - l.z) * UlU;\n    float k4 = l.z == U.z ? UUl : (U.z - fIdx.z) * UUl + (fIdx.z - l.z) * UUU;\n\n    float j1 = l.y == U.y ? k1 : (U.y - fIdx.y) * k1 + (fIdx.y - l.y) * k2;\n    float j2 = l.y == U.y ? k3 : (U.y - fIdx.y) * k3 + (fIdx.y - l.y) * k4;\n\n    return l.x == U.x ? j1 : (U.x - fIdx.x) * j1 + (fIdx.x - l.x) * j2;\n}\n\n#define GET(grid, uv, c) (texture2D(grid, uv)[c])\n#define Aplusi(uv) GET(u_A, uv, 0)\n#define Aplusj(uv) GET(u_A, uv, 1)\n#define Aplusk(uv) GET(u_A, uv, 2)\n#define Adiag(uv) GET(u_A, uv, 3)\n\nvoid main() {\n  ivec3 idx = UVtoXYZ(f_uv, u_texLength, u_count);\n  vec4 curr = texture2D(u_pcg, f_uv);\n  if (Adiag(f_uv) == 0.0) {\n    gl_FragColor = vec4(0.0);\n    return;\n  }\n\n  ivec3 mIi = idx - ivec3(1,0,0);\n  ivec3 mJi = idx - ivec3(0,1,0);\n  ivec3 mKi = idx - ivec3(0,0,1);\n  ivec3 pIi = idx + ivec3(1,0,0);\n  ivec3 pJi = idx + ivec3(0,1,0);\n  ivec3 pKi = idx + ivec3(0,0,1);\n\n  vec2 mI = XYZtoUV(mIi, u_texLength, u_count);\n  vec2 mJ = XYZtoUV(mJi, u_texLength, u_count);\n  vec2 mK = XYZtoUV(mKi, u_texLength, u_count);\n  vec2 pI = XYZtoUV(pIi, u_texLength, u_count);\n  vec2 pJ = XYZtoUV(pJi, u_texLength, u_count);\n  vec2 pK = XYZtoUV(pKi, u_texLength, u_count);\n\n  float val = 0.0;\n  if (checkIdx(mIi, u_count - 1)) {\n    val += Aplusi(mI) * GET(u_pcg, mI, 3);\n  }\n  if (checkIdx(mJi, u_count - 1)) {\n    val += Aplusj(mJ) * GET(u_pcg, mJ, 3);\n  }\n  if (checkIdx(mKi, u_count - 1)) {\n    val += Aplusk(mK) * GET(u_pcg, mK, 3);\n  }\n\n  val += Adiag(f_uv) * GET(u_pcg, f_uv, 3);\n\n  if (checkIdx(pIi, u_count - 1)) {\n    val += Aplusi(f_uv) * GET(u_pcg, pI, 3);\n  }\n  if (checkIdx(pJi, u_count - 1)) {\n    val += Aplusj(f_uv) * GET(u_pcg, pJ, 3);\n  }\n  if (checkIdx(pKi, u_count - 1)) {\n    val += Aplusk(f_uv) * GET(u_pcg, pK, 3);\n  }\n\n  curr[2] = u_scale * val;\n  gl_FragColor = curr;\n}\n"
+	module.exports = "precision highp float;\n\nuniform sampler2D u_A;\nuniform sampler2D u_pcg;\nuniform float u_scale;\nuniform bool u_preconditioned;\nuniform bool u_searchOnly;\nvarying vec2 f_uv;\nvarying float f_ratio;\n\nuniform float u_width;\nuniform vec3 u_stride;\n\n// Use flattened half-texel centers throughout the stencil. Each axis has\n// a zero high-side padding cell, so stepping off a low face wraps into\n// padding in the preceding row or plane. Negative indices read the last\n// texel, which is also padding.\nfloat pressureIndex() {\n    return gl_FragCoord.x + floor(gl_FragCoord.y) * u_width;\n}\n\nvec2 pressureUV(float index) {\n    if (index < 0.0) return vec2(1.0);\n    float row = floor(index / u_width);\n    return vec2(index - row * u_width, row + 0.5) / u_width;\n}\n\n\n// Form s = z + beta * s_old at each stencil sample. Plain CG uses r for z.\nfloat direction(vec4 state) {\n    return (u_preconditioned ? state.z : state.y) + f_ratio * state.w;\n}\n\nfloat neighbor(float idx) {\n    return direction(texture2D(u_pcg, pressureUV(idx)));\n}\n\nvoid main() {\n    vec4 curr = texture2D(u_pcg, f_uv);\n    curr.w = direction(curr);\n    if (u_searchOnly) {\n        gl_FragColor = curr;\n        return;\n    }\n    float diagonal = texture2D(u_A, f_uv).w;\n    if (diagonal == 0.0) {\n        gl_FragColor = vec4(0.0);\n        return;\n    }\n    // Each fluid neighbor has coefficient -1. Non-fluid rows of r, z\n    // and the search vector are zero throughout the solve.\n    float idx = pressureIndex();\n    float sum = neighbor(idx - u_stride.x) + neighbor(idx + u_stride.x)\n              + neighbor(idx - u_stride.y) + neighbor(idx + u_stride.y)\n              + neighbor(idx - u_stride.z) + neighbor(idx + u_stride.z);\n    curr.z = u_scale * (diagonal * curr.w - sum);\n    gl_FragColor = curr;\n}\n"
 
 /***/ }),
 /* 37 */
 /***/ (function(module, exports) {
 
-	module.exports = "\nattribute float v_id;\nuniform ivec3 u_count;\nuniform int u_texLength;\nuniform sampler2D u_pcg;\nvarying vec4 val;\nvarying float keep;\n\nivec3 toXYZ(int idx, ivec3 count) {\n    int z = idx / (count.x * count.y);\n    int y = (idx - z * (count.x * count.y)) / count.x;\n    int x = idx - y * count.x - z * (count.x * count.y);\n\n    return ivec3(x,y,z);\n}\n\nint toFlat(ivec3 idx, ivec3 count) {\n    return idx.x + idx.y * count.x + idx.z * count.x * count.y;\n}\n\nivec3 UVtoXYZ(vec2 uv, int texLength, ivec3 count) {\n    ivec2 pIdx = ivec2(floor(float(texLength) * uv));\n    int idx = pIdx.x + pIdx.y * texLength;\n    return toXYZ(idx, count);\n}\n\nvec2 XYZtoUV(ivec3 idx, int texLength, ivec3 count) {\n    int i = toFlat(idx, count);\n    int v = i / texLength;\n    int u = i - v * texLength;\n    return (vec2(u, v) + 0.5) / float(texLength);\n}\n\nvec4 gridAt(sampler2D grid, ivec3 idx, ivec3 count, int texLength) {\n    vec2 uv = XYZtoUV(idx, texLength, count);\n    \n    return texture2D(grid, uv);\n}\n\nfloat gridComponentAt(sampler2D grid, ivec3 idx, ivec3 count, int texLength, int c) {\n    vec2 uv = XYZtoUV(idx, texLength, count);\n    \n    if (c == 0) return texture2D(grid, uv)[0];\n    if (c == 1) return texture2D(grid, uv)[1];\n    if (c == 2) return texture2D(grid, uv)[2];\n    if (c == 3) return texture2D(grid, uv)[3];\n    return 0.0;\n}\n\nbool checkIdx(ivec3 idx, ivec3 count) {\n    return all(greaterThanEqual(idx, ivec3(0,0,0))) && all(lessThan(idx, count));\n}\n\nivec3 clampIdx(ivec3 idx, ivec3 low, ivec3 high) {\n    return ivec3(clamp(vec3(idx), vec3(low), vec3(high)));\n}\n\nvec3 fractionalIndexOf(vec3 pos, vec3 min, float cellSize) {\n    return (pos - min) / cellSize;\n}\n\nivec3 indexOf(vec3 pos, vec3 min, float cellSize) {\n    return ivec3(floor(fractionalIndexOf(pos, min, cellSize)));\n}\n\nvec3 positionOf(ivec3 idx, vec3 min, float cellSize) {\n    return vec3(idx)*cellSize + min;\n}\n\n// Scatter and gather must clamp to the same staggered face lattice.\nvec3 faceIndex(vec3 pos, vec3 min, vec3 offset, ivec3 count, float cellSize) {\n    vec3 fIdx = fractionalIndexOf(pos, min, cellSize) + offset;\n    return clamp(fIdx, vec3(0.0), vec3(count - 1) - ceil(abs(offset)));\n}\n\nvec4 gridInterpolate(sampler2D grid, vec3 pos, vec3 min, vec3 offset, ivec3 count, int texLength, float cellSize) {\n    \n    vec3 fIdx = faceIndex(pos, min, offset, count, cellSize);\n    vec3 l = floor(fIdx);\n    vec3 U = ceil(fIdx);\n\n    vec4 lll = gridAt(grid, ivec3(l.x, l.y, l.z), count, texLength);\n    vec4 llU = gridAt(grid, ivec3(l.x, l.y, U.z), count, texLength);\n    vec4 lUl = gridAt(grid, ivec3(l.x, U.y, l.z), count, texLength);\n    vec4 lUU = gridAt(grid, ivec3(l.x, U.y, U.z), count, texLength);\n    vec4 Ull = gridAt(grid, ivec3(U.x, l.y, l.z), count, texLength);\n    vec4 UlU = gridAt(grid, ivec3(U.x, l.y, U.z), count, texLength);\n    vec4 UUl = gridAt(grid, ivec3(U.x, U.y, l.z), count, texLength);\n    vec4 UUU = gridAt(grid, ivec3(U.x, U.y, U.z), count, texLength);\n\n    vec4 k1 = l.z == U.z ? lll : (U.z - fIdx.z) * lll + (fIdx.z - l.z) * llU;\n    vec4 k2 = l.z == U.z ? lUl : (U.z - fIdx.z) * lUl + (fIdx.z - l.z) * lUU;\n    vec4 k3 = l.z == U.z ? Ull : (U.z - fIdx.z) * Ull + (fIdx.z - l.z) * UlU;\n    vec4 k4 = l.z == U.z ? UUl : (U.z - fIdx.z) * UUl + (fIdx.z - l.z) * UUU;\n\n    vec4 j1 = l.y == U.y ? k1 : (U.y - fIdx.y) * k1 + (fIdx.y - l.y) * k2;\n    vec4 j2 = l.y == U.y ? k3 : (U.y - fIdx.y) * k3 + (fIdx.y - l.y) * k4;\n\n    return l.x == U.x ? j1 : (U.x - fIdx.x) * j1 + (fIdx.x - l.x) * j2;\n}\n\nfloat gridComponentInterpolate(sampler2D grid, vec3 pos, vec3 min, vec3 offset, ivec3 count, int texLength, float cellSize, int c) {\n    \n    vec3 fIdx = faceIndex(pos, min, offset, count, cellSize);\n    vec3 l = floor(fIdx);\n    vec3 U = ceil(fIdx);\n\n    float lll = gridComponentAt(grid, ivec3(l.x, l.y, l.z), count, texLength, c);\n    float llU = gridComponentAt(grid, ivec3(l.x, l.y, U.z), count, texLength, c);\n    float lUl = gridComponentAt(grid, ivec3(l.x, U.y, l.z), count, texLength, c);\n    float lUU = gridComponentAt(grid, ivec3(l.x, U.y, U.z), count, texLength, c);\n    float Ull = gridComponentAt(grid, ivec3(U.x, l.y, l.z), count, texLength, c);\n    float UlU = gridComponentAt(grid, ivec3(U.x, l.y, U.z), count, texLength, c);\n    float UUl = gridComponentAt(grid, ivec3(U.x, U.y, l.z), count, texLength, c);\n    float UUU = gridComponentAt(grid, ivec3(U.x, U.y, U.z), count, texLength, c);\n\n    float k1 = l.z == U.z ? lll : (U.z - fIdx.z) * lll + (fIdx.z - l.z) * llU;\n    float k2 = l.z == U.z ? lUl : (U.z - fIdx.z) * lUl + (fIdx.z - l.z) * lUU;\n    float k3 = l.z == U.z ? Ull : (U.z - fIdx.z) * Ull + (fIdx.z - l.z) * UlU;\n    float k4 = l.z == U.z ? UUl : (U.z - fIdx.z) * UUl + (fIdx.z - l.z) * UUU;\n\n    float j1 = l.y == U.y ? k1 : (U.y - fIdx.y) * k1 + (fIdx.y - l.y) * k2;\n    float j2 = l.y == U.y ? k3 : (U.y - fIdx.y) * k3 + (fIdx.y - l.y) * k4;\n\n    return l.x == U.x ? j1 : (U.x - fIdx.x) * j1 + (fIdx.x - l.x) * j2;\n}\n\nvoid main() {\n  gl_PointSize = 1.0;\n\n  int id = int(v_id);\n\n  ivec3 idx = toXYZ(id, u_count);\n\n  vec4 texVal = texture2D(u_pcg, XYZtoUV(idx, u_texLength, u_count));\n\n  keep = 1.0;\n  // val = vec4(vec3(texVal[1]), 1);\n  // val = vec4(2);\n  texVal[0] = texVal[2] * texVal[3];\n  val = texVal;\n\n  if (!checkIdx(idx, u_count-1)) val = vec4(0);\n\n  gl_Position = vec4(0,0,0,1);\n}"
+	module.exports = "precision highp float;\n\nuniform sampler2D u_grid;\nuniform sampler2D u_types;\nuniform sampler2D u_pcg;\nuniform float u_scale;\nuniform int u_texLength;\nuniform ivec3 u_count;\nvarying vec2 f_uv;\n\nivec3 toXYZ(int idx, ivec3 count) {\n    int z = idx / (count.x * count.y);\n    int y = (idx - z * (count.x * count.y)) / count.x;\n    int x = idx - y * count.x - z * (count.x * count.y);\n\n    return ivec3(x,y,z);\n}\n\nint toFlat(ivec3 idx, ivec3 count) {\n    return idx.x + idx.y * count.x + idx.z * count.x * count.y;\n}\n\nivec3 UVtoXYZ(vec2 uv, int texLength, ivec3 count) {\n    ivec2 pIdx = ivec2(floor(float(texLength) * uv));\n    int idx = pIdx.x + pIdx.y * texLength;\n    return toXYZ(idx, count);\n}\n\nvec2 XYZtoUV(ivec3 idx, int texLength, ivec3 count) {\n    int i = toFlat(idx, count);\n    int v = i / texLength;\n    int u = i - v * texLength;\n    return (vec2(u, v) + 0.5) / float(texLength);\n}\n\nvec4 gridAt(sampler2D grid, ivec3 idx, ivec3 count, int texLength) {\n    vec2 uv = XYZtoUV(idx, texLength, count);\n    \n    return texture2D(grid, uv);\n}\n\nfloat gridComponentAt(sampler2D grid, ivec3 idx, ivec3 count, int texLength, int c) {\n    vec2 uv = XYZtoUV(idx, texLength, count);\n    \n    if (c == 0) return texture2D(grid, uv)[0];\n    if (c == 1) return texture2D(grid, uv)[1];\n    if (c == 2) return texture2D(grid, uv)[2];\n    if (c == 3) return texture2D(grid, uv)[3];\n    return 0.0;\n}\n\nbool checkIdx(ivec3 idx, ivec3 count) {\n    return all(greaterThanEqual(idx, ivec3(0,0,0))) && all(lessThan(idx, count));\n}\n\nivec3 clampIdx(ivec3 idx, ivec3 low, ivec3 high) {\n    return ivec3(clamp(vec3(idx), vec3(low), vec3(high)));\n}\n\nvec3 fractionalIndexOf(vec3 pos, vec3 min, float cellSize) {\n    return (pos - min) / cellSize;\n}\n\nivec3 indexOf(vec3 pos, vec3 min, float cellSize) {\n    return ivec3(floor(fractionalIndexOf(pos, min, cellSize)));\n}\n\nvec3 positionOf(ivec3 idx, vec3 min, float cellSize) {\n    return vec3(idx)*cellSize + min;\n}\n\n// Scatter and gather must clamp to the same staggered face lattice.\nvec3 faceIndex(vec3 pos, vec3 min, vec3 offset, ivec3 count, float cellSize) {\n    vec3 fIdx = fractionalIndexOf(pos, min, cellSize) + offset;\n    return clamp(fIdx, vec3(0.0), vec3(count - 1) - ceil(abs(offset)));\n}\n\nvec4 gridInterpolate(sampler2D grid, vec3 pos, vec3 min, vec3 offset, ivec3 count, int texLength, float cellSize) {\n    \n    vec3 fIdx = faceIndex(pos, min, offset, count, cellSize);\n    vec3 l = floor(fIdx);\n    vec3 U = ceil(fIdx);\n\n    vec4 lll = gridAt(grid, ivec3(l.x, l.y, l.z), count, texLength);\n    vec4 llU = gridAt(grid, ivec3(l.x, l.y, U.z), count, texLength);\n    vec4 lUl = gridAt(grid, ivec3(l.x, U.y, l.z), count, texLength);\n    vec4 lUU = gridAt(grid, ivec3(l.x, U.y, U.z), count, texLength);\n    vec4 Ull = gridAt(grid, ivec3(U.x, l.y, l.z), count, texLength);\n    vec4 UlU = gridAt(grid, ivec3(U.x, l.y, U.z), count, texLength);\n    vec4 UUl = gridAt(grid, ivec3(U.x, U.y, l.z), count, texLength);\n    vec4 UUU = gridAt(grid, ivec3(U.x, U.y, U.z), count, texLength);\n\n    vec4 k1 = l.z == U.z ? lll : (U.z - fIdx.z) * lll + (fIdx.z - l.z) * llU;\n    vec4 k2 = l.z == U.z ? lUl : (U.z - fIdx.z) * lUl + (fIdx.z - l.z) * lUU;\n    vec4 k3 = l.z == U.z ? Ull : (U.z - fIdx.z) * Ull + (fIdx.z - l.z) * UlU;\n    vec4 k4 = l.z == U.z ? UUl : (U.z - fIdx.z) * UUl + (fIdx.z - l.z) * UUU;\n\n    vec4 j1 = l.y == U.y ? k1 : (U.y - fIdx.y) * k1 + (fIdx.y - l.y) * k2;\n    vec4 j2 = l.y == U.y ? k3 : (U.y - fIdx.y) * k3 + (fIdx.y - l.y) * k4;\n\n    return l.x == U.x ? j1 : (U.x - fIdx.x) * j1 + (fIdx.x - l.x) * j2;\n}\n\nfloat gridComponentInterpolate(sampler2D grid, vec3 pos, vec3 min, vec3 offset, ivec3 count, int texLength, float cellSize, int c) {\n    \n    vec3 fIdx = faceIndex(pos, min, offset, count, cellSize);\n    vec3 l = floor(fIdx);\n    vec3 U = ceil(fIdx);\n\n    float lll = gridComponentAt(grid, ivec3(l.x, l.y, l.z), count, texLength, c);\n    float llU = gridComponentAt(grid, ivec3(l.x, l.y, U.z), count, texLength, c);\n    float lUl = gridComponentAt(grid, ivec3(l.x, U.y, l.z), count, texLength, c);\n    float lUU = gridComponentAt(grid, ivec3(l.x, U.y, U.z), count, texLength, c);\n    float Ull = gridComponentAt(grid, ivec3(U.x, l.y, l.z), count, texLength, c);\n    float UlU = gridComponentAt(grid, ivec3(U.x, l.y, U.z), count, texLength, c);\n    float UUl = gridComponentAt(grid, ivec3(U.x, U.y, l.z), count, texLength, c);\n    float UUU = gridComponentAt(grid, ivec3(U.x, U.y, U.z), count, texLength, c);\n\n    float k1 = l.z == U.z ? lll : (U.z - fIdx.z) * lll + (fIdx.z - l.z) * llU;\n    float k2 = l.z == U.z ? lUl : (U.z - fIdx.z) * lUl + (fIdx.z - l.z) * lUU;\n    float k3 = l.z == U.z ? Ull : (U.z - fIdx.z) * Ull + (fIdx.z - l.z) * UlU;\n    float k4 = l.z == U.z ? UUl : (U.z - fIdx.z) * UUl + (fIdx.z - l.z) * UUU;\n\n    float j1 = l.y == U.y ? k1 : (U.y - fIdx.y) * k1 + (fIdx.y - l.y) * k2;\n    float j2 = l.y == U.y ? k3 : (U.y - fIdx.y) * k3 + (fIdx.y - l.y) * k4;\n\n    return l.x == U.x ? j1 : (U.x - fIdx.x) * j1 + (fIdx.x - l.x) * j2;\n}\n\nfloat projectFace(float velocity, ivec3 lo, float pressure) {\n    if (!checkIdx(lo, u_count - 1)) return 0.0;\n    vec2 uv = XYZtoUV(lo, u_texLength, u_count);\n    if (texture2D(u_types, uv).r == 2.0) return 0.0;\n    // Air has zero pressure, so an air-air face is unchanged.\n    return velocity - u_scale * (pressure - texture2D(u_pcg, uv).r);\n}\n\nvoid main() {\n    ivec3 idx = UVtoXYZ(f_uv, u_texLength, u_count);\n    vec4 velocity = texture2D(u_grid, f_uv);\n    if (!checkIdx(idx, u_count - 1) || texture2D(u_types, f_uv).r == 2.0) {\n        velocity.xyz = vec3(0.0);\n    } else {\n        float pressure = texture2D(u_pcg, f_uv).r;\n        velocity.x = projectFace(velocity.x, idx - ivec3(1,0,0), pressure);\n        velocity.y = projectFace(velocity.y, idx - ivec3(0,1,0), pressure);\n        velocity.z = projectFace(velocity.z, idx - ivec3(0,0,1), pressure);\n    }\n    gl_FragColor = velocity;\n}\n"
 
 /***/ }),
 /* 38 */
 /***/ (function(module, exports) {
 
-	module.exports = "precision highp float;\n\nuniform sampler2D u_pcg;\nuniform sampler2D u_const;\nuniform float u_sigmaRow;\nvarying vec2 f_uv;\n\nvoid main() {\n    vec4 curr = texture2D(u_pcg, f_uv);\n    float sigma = texture2D(u_const, vec2(0.0, u_sigmaRow)).x;\n    float sAs = texture2D(u_const, vec2(1.0, 0.0)).x;\n    float alpha = sigma > 0.0 && sAs > 0.0 ? sigma / sAs : 0.0;\n    curr.x += alpha * curr.w;\n    curr.y -= alpha * curr.z;\n    gl_FragColor = curr;\n}\n"
+	module.exports = "precision highp float;\n\nuniform sampler2D u_grid;\nuniform sampler2D u_types;\nuniform int u_texLength;\nuniform ivec3 u_count;\nuniform bool u_first;\nuniform bool u_extend;\nvarying vec2 f_uv;\n\nivec3 toXYZ(int idx, ivec3 count) {\n    int z = idx / (count.x * count.y);\n    int y = (idx - z * (count.x * count.y)) / count.x;\n    int x = idx - y * count.x - z * (count.x * count.y);\n\n    return ivec3(x,y,z);\n}\n\nint toFlat(ivec3 idx, ivec3 count) {\n    return idx.x + idx.y * count.x + idx.z * count.x * count.y;\n}\n\nivec3 UVtoXYZ(vec2 uv, int texLength, ivec3 count) {\n    ivec2 pIdx = ivec2(floor(float(texLength) * uv));\n    int idx = pIdx.x + pIdx.y * texLength;\n    return toXYZ(idx, count);\n}\n\nvec2 XYZtoUV(ivec3 idx, int texLength, ivec3 count) {\n    int i = toFlat(idx, count);\n    int v = i / texLength;\n    int u = i - v * texLength;\n    return (vec2(u, v) + 0.5) / float(texLength);\n}\n\nvec4 gridAt(sampler2D grid, ivec3 idx, ivec3 count, int texLength) {\n    vec2 uv = XYZtoUV(idx, texLength, count);\n    \n    return texture2D(grid, uv);\n}\n\nfloat gridComponentAt(sampler2D grid, ivec3 idx, ivec3 count, int texLength, int c) {\n    vec2 uv = XYZtoUV(idx, texLength, count);\n    \n    if (c == 0) return texture2D(grid, uv)[0];\n    if (c == 1) return texture2D(grid, uv)[1];\n    if (c == 2) return texture2D(grid, uv)[2];\n    if (c == 3) return texture2D(grid, uv)[3];\n    return 0.0;\n}\n\nbool checkIdx(ivec3 idx, ivec3 count) {\n    return all(greaterThanEqual(idx, ivec3(0,0,0))) && all(lessThan(idx, count));\n}\n\nivec3 clampIdx(ivec3 idx, ivec3 low, ivec3 high) {\n    return ivec3(clamp(vec3(idx), vec3(low), vec3(high)));\n}\n\nvec3 fractionalIndexOf(vec3 pos, vec3 min, float cellSize) {\n    return (pos - min) / cellSize;\n}\n\nivec3 indexOf(vec3 pos, vec3 min, float cellSize) {\n    return ivec3(floor(fractionalIndexOf(pos, min, cellSize)));\n}\n\nvec3 positionOf(ivec3 idx, vec3 min, float cellSize) {\n    return vec3(idx)*cellSize + min;\n}\n\n// Scatter and gather must clamp to the same staggered face lattice.\nvec3 faceIndex(vec3 pos, vec3 min, vec3 offset, ivec3 count, float cellSize) {\n    vec3 fIdx = fractionalIndexOf(pos, min, cellSize) + offset;\n    return clamp(fIdx, vec3(0.0), vec3(count - 1) - ceil(abs(offset)));\n}\n\nvec4 gridInterpolate(sampler2D grid, vec3 pos, vec3 min, vec3 offset, ivec3 count, int texLength, float cellSize) {\n    \n    vec3 fIdx = faceIndex(pos, min, offset, count, cellSize);\n    vec3 l = floor(fIdx);\n    vec3 U = ceil(fIdx);\n\n    vec4 lll = gridAt(grid, ivec3(l.x, l.y, l.z), count, texLength);\n    vec4 llU = gridAt(grid, ivec3(l.x, l.y, U.z), count, texLength);\n    vec4 lUl = gridAt(grid, ivec3(l.x, U.y, l.z), count, texLength);\n    vec4 lUU = gridAt(grid, ivec3(l.x, U.y, U.z), count, texLength);\n    vec4 Ull = gridAt(grid, ivec3(U.x, l.y, l.z), count, texLength);\n    vec4 UlU = gridAt(grid, ivec3(U.x, l.y, U.z), count, texLength);\n    vec4 UUl = gridAt(grid, ivec3(U.x, U.y, l.z), count, texLength);\n    vec4 UUU = gridAt(grid, ivec3(U.x, U.y, U.z), count, texLength);\n\n    vec4 k1 = l.z == U.z ? lll : (U.z - fIdx.z) * lll + (fIdx.z - l.z) * llU;\n    vec4 k2 = l.z == U.z ? lUl : (U.z - fIdx.z) * lUl + (fIdx.z - l.z) * lUU;\n    vec4 k3 = l.z == U.z ? Ull : (U.z - fIdx.z) * Ull + (fIdx.z - l.z) * UlU;\n    vec4 k4 = l.z == U.z ? UUl : (U.z - fIdx.z) * UUl + (fIdx.z - l.z) * UUU;\n\n    vec4 j1 = l.y == U.y ? k1 : (U.y - fIdx.y) * k1 + (fIdx.y - l.y) * k2;\n    vec4 j2 = l.y == U.y ? k3 : (U.y - fIdx.y) * k3 + (fIdx.y - l.y) * k4;\n\n    return l.x == U.x ? j1 : (U.x - fIdx.x) * j1 + (fIdx.x - l.x) * j2;\n}\n\nfloat gridComponentInterpolate(sampler2D grid, vec3 pos, vec3 min, vec3 offset, ivec3 count, int texLength, float cellSize, int c) {\n    \n    vec3 fIdx = faceIndex(pos, min, offset, count, cellSize);\n    vec3 l = floor(fIdx);\n    vec3 U = ceil(fIdx);\n\n    float lll = gridComponentAt(grid, ivec3(l.x, l.y, l.z), count, texLength, c);\n    float llU = gridComponentAt(grid, ivec3(l.x, l.y, U.z), count, texLength, c);\n    float lUl = gridComponentAt(grid, ivec3(l.x, U.y, l.z), count, texLength, c);\n    float lUU = gridComponentAt(grid, ivec3(l.x, U.y, U.z), count, texLength, c);\n    float Ull = gridComponentAt(grid, ivec3(U.x, l.y, l.z), count, texLength, c);\n    float UlU = gridComponentAt(grid, ivec3(U.x, l.y, U.z), count, texLength, c);\n    float UUl = gridComponentAt(grid, ivec3(U.x, U.y, l.z), count, texLength, c);\n    float UUU = gridComponentAt(grid, ivec3(U.x, U.y, U.z), count, texLength, c);\n\n    float k1 = l.z == U.z ? lll : (U.z - fIdx.z) * lll + (fIdx.z - l.z) * llU;\n    float k2 = l.z == U.z ? lUl : (U.z - fIdx.z) * lUl + (fIdx.z - l.z) * lUU;\n    float k3 = l.z == U.z ? Ull : (U.z - fIdx.z) * Ull + (fIdx.z - l.z) * UlU;\n    float k4 = l.z == U.z ? UUl : (U.z - fIdx.z) * UUl + (fIdx.z - l.z) * UUU;\n\n    float j1 = l.y == U.y ? k1 : (U.y - fIdx.y) * k1 + (fIdx.y - l.y) * k2;\n    float j2 = l.y == U.y ? k3 : (U.y - fIdx.y) * k3 + (fIdx.y - l.y) * k4;\n\n    return l.x == U.x ? j1 : (U.x - fIdx.x) * j1 + (fIdx.x - l.x) * j2;\n}\n\nbool fluid(ivec3 cell) {\n    return gridAt(u_types, cell, u_count, u_texLength).r == 1.0;\n}\n\n// At each texel the three lower faces can belong to different layers.\n// Pack their validity flags in the unused alpha channel between passes.\nvec3 knownFaces(ivec3 cell, float flags) {\n    if (!u_first) return mod(floor(flags / vec3(1.0, 2.0, 4.0)), 2.0);\n    if (fluid(cell)) return vec3(1.0);\n    return vec3(cell.x > 0 && fluid(cell - ivec3(1,0,0)),\n                cell.y > 0 && fluid(cell - ivec3(0,1,0)),\n                cell.z > 0 && fluid(cell - ivec3(0,0,1)));\n}\n\nvoid accumulate(ivec3 center, ivec3 offset, inout vec3 sum, inout vec3 weights) {\n    ivec3 cell = center + offset;\n    if (!checkIdx(cell, u_count - 1)) return;\n    vec4 v = gridAt(u_grid, cell, u_count, u_texLength);\n    vec3 known = knownFaces(cell, v.w);\n    // The single-layer transfer uses only neighbors transverse to each face.\n    if (!u_extend) known *= 1.0 - abs(vec3(offset));\n    sum += v.xyz * known;\n    weights += known;\n}\n\nvoid main() {\n    ivec3 cell = UVtoXYZ(f_uv, u_texLength, u_count);\n    vec4 v = texture2D(u_grid, f_uv);\n    if (!checkIdx(cell, u_count - 1)) {\n        gl_FragColor = v;\n        return;\n    }\n\n    vec3 known = knownFaces(cell, v.w);\n    // Preserve the normal component on a wall, including the original\n    // pre-projection velocity needed to compute the FLIP increment.\n    vec3 writable = (1.0 - known) * sign(vec3(cell));\n    if (any(greaterThan(writable, vec3(0.0)))) {\n        vec3 sum = vec3(0.0), weights = vec3(0.0);\n        accumulate(cell,  ivec3(1,0,0), sum, weights);\n        accumulate(cell, -ivec3(1,0,0), sum, weights);\n        accumulate(cell,  ivec3(0,1,0), sum, weights);\n        accumulate(cell, -ivec3(0,1,0), sum, weights);\n        accumulate(cell,  ivec3(0,0,1), sum, weights);\n        accumulate(cell, -ivec3(0,0,1), sum, weights);\n        vec3 fill = writable * sign(weights);\n        v.xyz = mix(v.xyz, sum / max(weights, vec3(1.0)), fill);\n        known += fill;\n    }\n    gl_FragColor = vec4(v.xyz, dot(known, vec3(1.0, 2.0, 4.0)));\n}\n"
 
 /***/ }),
 /* 39 */
 /***/ (function(module, exports) {
 
-	module.exports = "precision highp float;\n\nuniform sampler2D u_pcg;\nuniform sampler2D u_const;\nuniform float u_sigmaRow;\nuniform bool u_preconditioned;\nvarying vec2 f_uv;\n\nvoid main() {\n    vec4 curr = texture2D(u_pcg, f_uv);\n    float sigma = texture2D(u_const, vec2(0.0, u_sigmaRow)).x;\n    float sigmaNew = texture2D(u_const, vec2(0.0, 1.0 - u_sigmaRow)).x;\n    float beta = sigma > 0.0 ? sigmaNew / sigma : 0.0;\n    // Without preconditioning, z still holds A*s. CG needs the new residual.\n    curr.w = (u_preconditioned ? curr.z : curr.y) + beta * curr.w;\n    gl_FragColor = curr;\n}\n"
+	module.exports = "attribute float v_id;\nuniform sampler2D u_particles;\nuniform sampler2D u_gA;\nuniform sampler2D u_gOld;\nuniform float u_cellSize;\nuniform vec3 u_min;\nuniform vec3 u_max;\nuniform ivec3 u_count;\nuniform int u_particleTexLength;\nuniform int u_gridTexLength;\nuniform float u_t;\nuniform float u_smooth;\nuniform bool u_midpoint;\nvarying vec4 val;\n\nivec3 toXYZ(int idx, ivec3 count) {\n    int z = idx / (count.x * count.y);\n    int y = (idx - z * (count.x * count.y)) / count.x;\n    int x = idx - y * count.x - z * (count.x * count.y);\n\n    return ivec3(x,y,z);\n}\n\nint toFlat(ivec3 idx, ivec3 count) {\n    return idx.x + idx.y * count.x + idx.z * count.x * count.y;\n}\n\nivec3 UVtoXYZ(vec2 uv, int texLength, ivec3 count) {\n    ivec2 pIdx = ivec2(floor(float(texLength) * uv));\n    int idx = pIdx.x + pIdx.y * texLength;\n    return toXYZ(idx, count);\n}\n\nvec2 XYZtoUV(ivec3 idx, int texLength, ivec3 count) {\n    int i = toFlat(idx, count);\n    int v = i / texLength;\n    int u = i - v * texLength;\n    return (vec2(u, v) + 0.5) / float(texLength);\n}\n\nvec4 gridAt(sampler2D grid, ivec3 idx, ivec3 count, int texLength) {\n    vec2 uv = XYZtoUV(idx, texLength, count);\n    \n    return texture2D(grid, uv);\n}\n\nfloat gridComponentAt(sampler2D grid, ivec3 idx, ivec3 count, int texLength, int c) {\n    vec2 uv = XYZtoUV(idx, texLength, count);\n    \n    if (c == 0) return texture2D(grid, uv)[0];\n    if (c == 1) return texture2D(grid, uv)[1];\n    if (c == 2) return texture2D(grid, uv)[2];\n    if (c == 3) return texture2D(grid, uv)[3];\n    return 0.0;\n}\n\nbool checkIdx(ivec3 idx, ivec3 count) {\n    return all(greaterThanEqual(idx, ivec3(0,0,0))) && all(lessThan(idx, count));\n}\n\nivec3 clampIdx(ivec3 idx, ivec3 low, ivec3 high) {\n    return ivec3(clamp(vec3(idx), vec3(low), vec3(high)));\n}\n\nvec3 fractionalIndexOf(vec3 pos, vec3 min, float cellSize) {\n    return (pos - min) / cellSize;\n}\n\nivec3 indexOf(vec3 pos, vec3 min, float cellSize) {\n    return ivec3(floor(fractionalIndexOf(pos, min, cellSize)));\n}\n\nvec3 positionOf(ivec3 idx, vec3 min, float cellSize) {\n    return vec3(idx)*cellSize + min;\n}\n\n// Scatter and gather must clamp to the same staggered face lattice.\nvec3 faceIndex(vec3 pos, vec3 min, vec3 offset, ivec3 count, float cellSize) {\n    vec3 fIdx = fractionalIndexOf(pos, min, cellSize) + offset;\n    return clamp(fIdx, vec3(0.0), vec3(count - 1) - ceil(abs(offset)));\n}\n\nvec4 gridInterpolate(sampler2D grid, vec3 pos, vec3 min, vec3 offset, ivec3 count, int texLength, float cellSize) {\n    \n    vec3 fIdx = faceIndex(pos, min, offset, count, cellSize);\n    vec3 l = floor(fIdx);\n    vec3 U = ceil(fIdx);\n\n    vec4 lll = gridAt(grid, ivec3(l.x, l.y, l.z), count, texLength);\n    vec4 llU = gridAt(grid, ivec3(l.x, l.y, U.z), count, texLength);\n    vec4 lUl = gridAt(grid, ivec3(l.x, U.y, l.z), count, texLength);\n    vec4 lUU = gridAt(grid, ivec3(l.x, U.y, U.z), count, texLength);\n    vec4 Ull = gridAt(grid, ivec3(U.x, l.y, l.z), count, texLength);\n    vec4 UlU = gridAt(grid, ivec3(U.x, l.y, U.z), count, texLength);\n    vec4 UUl = gridAt(grid, ivec3(U.x, U.y, l.z), count, texLength);\n    vec4 UUU = gridAt(grid, ivec3(U.x, U.y, U.z), count, texLength);\n\n    vec4 k1 = l.z == U.z ? lll : (U.z - fIdx.z) * lll + (fIdx.z - l.z) * llU;\n    vec4 k2 = l.z == U.z ? lUl : (U.z - fIdx.z) * lUl + (fIdx.z - l.z) * lUU;\n    vec4 k3 = l.z == U.z ? Ull : (U.z - fIdx.z) * Ull + (fIdx.z - l.z) * UlU;\n    vec4 k4 = l.z == U.z ? UUl : (U.z - fIdx.z) * UUl + (fIdx.z - l.z) * UUU;\n\n    vec4 j1 = l.y == U.y ? k1 : (U.y - fIdx.y) * k1 + (fIdx.y - l.y) * k2;\n    vec4 j2 = l.y == U.y ? k3 : (U.y - fIdx.y) * k3 + (fIdx.y - l.y) * k4;\n\n    return l.x == U.x ? j1 : (U.x - fIdx.x) * j1 + (fIdx.x - l.x) * j2;\n}\n\nfloat gridComponentInterpolate(sampler2D grid, vec3 pos, vec3 min, vec3 offset, ivec3 count, int texLength, float cellSize, int c) {\n    \n    vec3 fIdx = faceIndex(pos, min, offset, count, cellSize);\n    vec3 l = floor(fIdx);\n    vec3 U = ceil(fIdx);\n\n    float lll = gridComponentAt(grid, ivec3(l.x, l.y, l.z), count, texLength, c);\n    float llU = gridComponentAt(grid, ivec3(l.x, l.y, U.z), count, texLength, c);\n    float lUl = gridComponentAt(grid, ivec3(l.x, U.y, l.z), count, texLength, c);\n    float lUU = gridComponentAt(grid, ivec3(l.x, U.y, U.z), count, texLength, c);\n    float Ull = gridComponentAt(grid, ivec3(U.x, l.y, l.z), count, texLength, c);\n    float UlU = gridComponentAt(grid, ivec3(U.x, l.y, U.z), count, texLength, c);\n    float UUl = gridComponentAt(grid, ivec3(U.x, U.y, l.z), count, texLength, c);\n    float UUU = gridComponentAt(grid, ivec3(U.x, U.y, U.z), count, texLength, c);\n\n    float k1 = l.z == U.z ? lll : (U.z - fIdx.z) * lll + (fIdx.z - l.z) * llU;\n    float k2 = l.z == U.z ? lUl : (U.z - fIdx.z) * lUl + (fIdx.z - l.z) * lUU;\n    float k3 = l.z == U.z ? Ull : (U.z - fIdx.z) * Ull + (fIdx.z - l.z) * UlU;\n    float k4 = l.z == U.z ? UUl : (U.z - fIdx.z) * UUl + (fIdx.z - l.z) * UUU;\n\n    float j1 = l.y == U.y ? k1 : (U.y - fIdx.y) * k1 + (fIdx.y - l.y) * k2;\n    float j2 = l.y == U.y ? k3 : (U.y - fIdx.y) * k3 + (fIdx.y - l.y) * k4;\n\n    return l.x == U.x ? j1 : (U.x - fIdx.x) * j1 + (fIdx.x - l.x) * j2;\n}\n\nvec3 velocityAt(sampler2D grid, vec3 pos) {\n    return vec3(\n        gridComponentInterpolate(grid, pos, u_min, -vec3(0,0.5,0.5), u_count, u_gridTexLength, u_cellSize, 0),\n        gridComponentInterpolate(grid, pos, u_min, -vec3(0.5,0,0.5), u_count, u_gridTexLength, u_cellSize, 1),\n        gridComponentInterpolate(grid, pos, u_min, -vec3(0.5,0.5,0), u_count, u_gridTexLength, u_cellSize, 2)\n    );\n}\n\nvoid main() {\n    int id = int(v_id);\n    int pixel = 2 * (id / 2);\n    int row = pixel / u_particleTexLength;\n    vec2 uv = (vec2(pixel - row * u_particleTexLength, row) + 0.5) / float(u_particleTexLength);\n    vec4 pos = texture2D(u_particles, uv);\n    vec2 velUV = uv + vec2(1.0 / float(u_particleTexLength), 0.0);\n    vec4 vel = texture2D(u_particles, velUV);\n    vec3 current = velocityAt(u_gA, pos.xyz);\n\n    // Each marker represents a volume of fluid. Clip its center half a\n    // particle spacing inside every wall, away from the zero-flux face.\n    vec3 inset = min(vec3(vel.w), 0.5 * (u_max - u_min));\n    vec3 lo = u_min + inset;\n    vec3 hi = u_max - inset;\n\n    if (id == pixel && u_t == 0.0) {\n        val = pos;\n    } else if (id == pixel && u_midpoint) {\n        // Follow the projected velocity field with a midpoint (RK2) step.\n        vec3 mid = clamp(pos.xyz + 0.5 * u_t * current, lo, hi);\n        val = vec4(clamp(pos.xyz + u_t * velocityAt(u_gA, mid), lo, hi), pos.w);\n    } else {\n        // The FLIP increment is sampled at the original particle position.\n        vec3 flip = vel.xyz + (current - velocityAt(u_gOld, pos.xyz));\n        vec3 next = (1.0 - u_smooth) * flip + u_smooth * current;\n        if (id == pixel) {\n            val = vec4(clamp(pos.xyz + u_t * next, lo, hi), pos.w);\n        } else {\n            uv = velUV;\n            val = vec4(next, vel.w);\n        }\n    }\n    gl_Position = vec4(uv * 2.0 - 1.0, 0.0, 1.0);\n    gl_PointSize = 1.0;\n}\n"
 
 /***/ }),
 /* 40 */
 /***/ (function(module, exports) {
 
-	module.exports = "precision highp float;\n\nuniform sampler2D u_grid;\nuniform sampler2D u_types;\nuniform sampler2D u_pcg;\nuniform float u_scale;\nuniform int u_texLength;\nuniform ivec3 u_count;\nvarying vec2 f_uv;\n\nivec3 toXYZ(int idx, ivec3 count) {\n    int z = idx / (count.x * count.y);\n    int y = (idx - z * (count.x * count.y)) / count.x;\n    int x = idx - y * count.x - z * (count.x * count.y);\n\n    return ivec3(x,y,z);\n}\n\nint toFlat(ivec3 idx, ivec3 count) {\n    return idx.x + idx.y * count.x + idx.z * count.x * count.y;\n}\n\nivec3 UVtoXYZ(vec2 uv, int texLength, ivec3 count) {\n    ivec2 pIdx = ivec2(floor(float(texLength) * uv));\n    int idx = pIdx.x + pIdx.y * texLength;\n    return toXYZ(idx, count);\n}\n\nvec2 XYZtoUV(ivec3 idx, int texLength, ivec3 count) {\n    int i = toFlat(idx, count);\n    int v = i / texLength;\n    int u = i - v * texLength;\n    return (vec2(u, v) + 0.5) / float(texLength);\n}\n\nvec4 gridAt(sampler2D grid, ivec3 idx, ivec3 count, int texLength) {\n    vec2 uv = XYZtoUV(idx, texLength, count);\n    \n    return texture2D(grid, uv);\n}\n\nfloat gridComponentAt(sampler2D grid, ivec3 idx, ivec3 count, int texLength, int c) {\n    vec2 uv = XYZtoUV(idx, texLength, count);\n    \n    if (c == 0) return texture2D(grid, uv)[0];\n    if (c == 1) return texture2D(grid, uv)[1];\n    if (c == 2) return texture2D(grid, uv)[2];\n    if (c == 3) return texture2D(grid, uv)[3];\n    return 0.0;\n}\n\nbool checkIdx(ivec3 idx, ivec3 count) {\n    return all(greaterThanEqual(idx, ivec3(0,0,0))) && all(lessThan(idx, count));\n}\n\nivec3 clampIdx(ivec3 idx, ivec3 low, ivec3 high) {\n    return ivec3(clamp(vec3(idx), vec3(low), vec3(high)));\n}\n\nvec3 fractionalIndexOf(vec3 pos, vec3 min, float cellSize) {\n    return (pos - min) / cellSize;\n}\n\nivec3 indexOf(vec3 pos, vec3 min, float cellSize) {\n    return ivec3(floor(fractionalIndexOf(pos, min, cellSize)));\n}\n\nvec3 positionOf(ivec3 idx, vec3 min, float cellSize) {\n    return vec3(idx)*cellSize + min;\n}\n\n// Scatter and gather must clamp to the same staggered face lattice.\nvec3 faceIndex(vec3 pos, vec3 min, vec3 offset, ivec3 count, float cellSize) {\n    vec3 fIdx = fractionalIndexOf(pos, min, cellSize) + offset;\n    return clamp(fIdx, vec3(0.0), vec3(count - 1) - ceil(abs(offset)));\n}\n\nvec4 gridInterpolate(sampler2D grid, vec3 pos, vec3 min, vec3 offset, ivec3 count, int texLength, float cellSize) {\n    \n    vec3 fIdx = faceIndex(pos, min, offset, count, cellSize);\n    vec3 l = floor(fIdx);\n    vec3 U = ceil(fIdx);\n\n    vec4 lll = gridAt(grid, ivec3(l.x, l.y, l.z), count, texLength);\n    vec4 llU = gridAt(grid, ivec3(l.x, l.y, U.z), count, texLength);\n    vec4 lUl = gridAt(grid, ivec3(l.x, U.y, l.z), count, texLength);\n    vec4 lUU = gridAt(grid, ivec3(l.x, U.y, U.z), count, texLength);\n    vec4 Ull = gridAt(grid, ivec3(U.x, l.y, l.z), count, texLength);\n    vec4 UlU = gridAt(grid, ivec3(U.x, l.y, U.z), count, texLength);\n    vec4 UUl = gridAt(grid, ivec3(U.x, U.y, l.z), count, texLength);\n    vec4 UUU = gridAt(grid, ivec3(U.x, U.y, U.z), count, texLength);\n\n    vec4 k1 = l.z == U.z ? lll : (U.z - fIdx.z) * lll + (fIdx.z - l.z) * llU;\n    vec4 k2 = l.z == U.z ? lUl : (U.z - fIdx.z) * lUl + (fIdx.z - l.z) * lUU;\n    vec4 k3 = l.z == U.z ? Ull : (U.z - fIdx.z) * Ull + (fIdx.z - l.z) * UlU;\n    vec4 k4 = l.z == U.z ? UUl : (U.z - fIdx.z) * UUl + (fIdx.z - l.z) * UUU;\n\n    vec4 j1 = l.y == U.y ? k1 : (U.y - fIdx.y) * k1 + (fIdx.y - l.y) * k2;\n    vec4 j2 = l.y == U.y ? k3 : (U.y - fIdx.y) * k3 + (fIdx.y - l.y) * k4;\n\n    return l.x == U.x ? j1 : (U.x - fIdx.x) * j1 + (fIdx.x - l.x) * j2;\n}\n\nfloat gridComponentInterpolate(sampler2D grid, vec3 pos, vec3 min, vec3 offset, ivec3 count, int texLength, float cellSize, int c) {\n    \n    vec3 fIdx = faceIndex(pos, min, offset, count, cellSize);\n    vec3 l = floor(fIdx);\n    vec3 U = ceil(fIdx);\n\n    float lll = gridComponentAt(grid, ivec3(l.x, l.y, l.z), count, texLength, c);\n    float llU = gridComponentAt(grid, ivec3(l.x, l.y, U.z), count, texLength, c);\n    float lUl = gridComponentAt(grid, ivec3(l.x, U.y, l.z), count, texLength, c);\n    float lUU = gridComponentAt(grid, ivec3(l.x, U.y, U.z), count, texLength, c);\n    float Ull = gridComponentAt(grid, ivec3(U.x, l.y, l.z), count, texLength, c);\n    float UlU = gridComponentAt(grid, ivec3(U.x, l.y, U.z), count, texLength, c);\n    float UUl = gridComponentAt(grid, ivec3(U.x, U.y, l.z), count, texLength, c);\n    float UUU = gridComponentAt(grid, ivec3(U.x, U.y, U.z), count, texLength, c);\n\n    float k1 = l.z == U.z ? lll : (U.z - fIdx.z) * lll + (fIdx.z - l.z) * llU;\n    float k2 = l.z == U.z ? lUl : (U.z - fIdx.z) * lUl + (fIdx.z - l.z) * lUU;\n    float k3 = l.z == U.z ? Ull : (U.z - fIdx.z) * Ull + (fIdx.z - l.z) * UlU;\n    float k4 = l.z == U.z ? UUl : (U.z - fIdx.z) * UUl + (fIdx.z - l.z) * UUU;\n\n    float j1 = l.y == U.y ? k1 : (U.y - fIdx.y) * k1 + (fIdx.y - l.y) * k2;\n    float j2 = l.y == U.y ? k3 : (U.y - fIdx.y) * k3 + (fIdx.y - l.y) * k4;\n\n    return l.x == U.x ? j1 : (U.x - fIdx.x) * j1 + (fIdx.x - l.x) * j2;\n}\n\nfloat projectFace(float velocity, ivec3 lo, float pressure) {\n    if (!checkIdx(lo, u_count - 1)) return 0.0;\n    vec2 uv = XYZtoUV(lo, u_texLength, u_count);\n    if (texture2D(u_types, uv).r == 2.0) return 0.0;\n    // Air has zero pressure, so an air-air face is unchanged.\n    return velocity - u_scale * (pressure - texture2D(u_pcg, uv).r);\n}\n\nvoid main() {\n    ivec3 idx = UVtoXYZ(f_uv, u_texLength, u_count);\n    vec4 velocity = texture2D(u_grid, f_uv);\n    if (!checkIdx(idx, u_count - 1) || texture2D(u_types, f_uv).r == 2.0) {\n        velocity.xyz = vec3(0.0);\n    } else {\n        float pressure = texture2D(u_pcg, f_uv).r;\n        velocity.x = projectFace(velocity.x, idx - ivec3(1,0,0), pressure);\n        velocity.y = projectFace(velocity.y, idx - ivec3(0,1,0), pressure);\n        velocity.z = projectFace(velocity.z, idx - ivec3(0,0,1), pressure);\n    }\n    gl_FragColor = velocity;\n}\n"
-
-/***/ }),
-/* 41 */
-/***/ (function(module, exports) {
-
-	module.exports = "precision highp float;\n\nuniform sampler2D u_grid;\nuniform sampler2D u_types;\nuniform int u_texLength;\nuniform ivec3 u_count;\nuniform bool u_first;\nuniform bool u_extend;\nvarying vec2 f_uv;\n\nivec3 toXYZ(int idx, ivec3 count) {\n    int z = idx / (count.x * count.y);\n    int y = (idx - z * (count.x * count.y)) / count.x;\n    int x = idx - y * count.x - z * (count.x * count.y);\n\n    return ivec3(x,y,z);\n}\n\nint toFlat(ivec3 idx, ivec3 count) {\n    return idx.x + idx.y * count.x + idx.z * count.x * count.y;\n}\n\nivec3 UVtoXYZ(vec2 uv, int texLength, ivec3 count) {\n    ivec2 pIdx = ivec2(floor(float(texLength) * uv));\n    int idx = pIdx.x + pIdx.y * texLength;\n    return toXYZ(idx, count);\n}\n\nvec2 XYZtoUV(ivec3 idx, int texLength, ivec3 count) {\n    int i = toFlat(idx, count);\n    int v = i / texLength;\n    int u = i - v * texLength;\n    return (vec2(u, v) + 0.5) / float(texLength);\n}\n\nvec4 gridAt(sampler2D grid, ivec3 idx, ivec3 count, int texLength) {\n    vec2 uv = XYZtoUV(idx, texLength, count);\n    \n    return texture2D(grid, uv);\n}\n\nfloat gridComponentAt(sampler2D grid, ivec3 idx, ivec3 count, int texLength, int c) {\n    vec2 uv = XYZtoUV(idx, texLength, count);\n    \n    if (c == 0) return texture2D(grid, uv)[0];\n    if (c == 1) return texture2D(grid, uv)[1];\n    if (c == 2) return texture2D(grid, uv)[2];\n    if (c == 3) return texture2D(grid, uv)[3];\n    return 0.0;\n}\n\nbool checkIdx(ivec3 idx, ivec3 count) {\n    return all(greaterThanEqual(idx, ivec3(0,0,0))) && all(lessThan(idx, count));\n}\n\nivec3 clampIdx(ivec3 idx, ivec3 low, ivec3 high) {\n    return ivec3(clamp(vec3(idx), vec3(low), vec3(high)));\n}\n\nvec3 fractionalIndexOf(vec3 pos, vec3 min, float cellSize) {\n    return (pos - min) / cellSize;\n}\n\nivec3 indexOf(vec3 pos, vec3 min, float cellSize) {\n    return ivec3(floor(fractionalIndexOf(pos, min, cellSize)));\n}\n\nvec3 positionOf(ivec3 idx, vec3 min, float cellSize) {\n    return vec3(idx)*cellSize + min;\n}\n\n// Scatter and gather must clamp to the same staggered face lattice.\nvec3 faceIndex(vec3 pos, vec3 min, vec3 offset, ivec3 count, float cellSize) {\n    vec3 fIdx = fractionalIndexOf(pos, min, cellSize) + offset;\n    return clamp(fIdx, vec3(0.0), vec3(count - 1) - ceil(abs(offset)));\n}\n\nvec4 gridInterpolate(sampler2D grid, vec3 pos, vec3 min, vec3 offset, ivec3 count, int texLength, float cellSize) {\n    \n    vec3 fIdx = faceIndex(pos, min, offset, count, cellSize);\n    vec3 l = floor(fIdx);\n    vec3 U = ceil(fIdx);\n\n    vec4 lll = gridAt(grid, ivec3(l.x, l.y, l.z), count, texLength);\n    vec4 llU = gridAt(grid, ivec3(l.x, l.y, U.z), count, texLength);\n    vec4 lUl = gridAt(grid, ivec3(l.x, U.y, l.z), count, texLength);\n    vec4 lUU = gridAt(grid, ivec3(l.x, U.y, U.z), count, texLength);\n    vec4 Ull = gridAt(grid, ivec3(U.x, l.y, l.z), count, texLength);\n    vec4 UlU = gridAt(grid, ivec3(U.x, l.y, U.z), count, texLength);\n    vec4 UUl = gridAt(grid, ivec3(U.x, U.y, l.z), count, texLength);\n    vec4 UUU = gridAt(grid, ivec3(U.x, U.y, U.z), count, texLength);\n\n    vec4 k1 = l.z == U.z ? lll : (U.z - fIdx.z) * lll + (fIdx.z - l.z) * llU;\n    vec4 k2 = l.z == U.z ? lUl : (U.z - fIdx.z) * lUl + (fIdx.z - l.z) * lUU;\n    vec4 k3 = l.z == U.z ? Ull : (U.z - fIdx.z) * Ull + (fIdx.z - l.z) * UlU;\n    vec4 k4 = l.z == U.z ? UUl : (U.z - fIdx.z) * UUl + (fIdx.z - l.z) * UUU;\n\n    vec4 j1 = l.y == U.y ? k1 : (U.y - fIdx.y) * k1 + (fIdx.y - l.y) * k2;\n    vec4 j2 = l.y == U.y ? k3 : (U.y - fIdx.y) * k3 + (fIdx.y - l.y) * k4;\n\n    return l.x == U.x ? j1 : (U.x - fIdx.x) * j1 + (fIdx.x - l.x) * j2;\n}\n\nfloat gridComponentInterpolate(sampler2D grid, vec3 pos, vec3 min, vec3 offset, ivec3 count, int texLength, float cellSize, int c) {\n    \n    vec3 fIdx = faceIndex(pos, min, offset, count, cellSize);\n    vec3 l = floor(fIdx);\n    vec3 U = ceil(fIdx);\n\n    float lll = gridComponentAt(grid, ivec3(l.x, l.y, l.z), count, texLength, c);\n    float llU = gridComponentAt(grid, ivec3(l.x, l.y, U.z), count, texLength, c);\n    float lUl = gridComponentAt(grid, ivec3(l.x, U.y, l.z), count, texLength, c);\n    float lUU = gridComponentAt(grid, ivec3(l.x, U.y, U.z), count, texLength, c);\n    float Ull = gridComponentAt(grid, ivec3(U.x, l.y, l.z), count, texLength, c);\n    float UlU = gridComponentAt(grid, ivec3(U.x, l.y, U.z), count, texLength, c);\n    float UUl = gridComponentAt(grid, ivec3(U.x, U.y, l.z), count, texLength, c);\n    float UUU = gridComponentAt(grid, ivec3(U.x, U.y, U.z), count, texLength, c);\n\n    float k1 = l.z == U.z ? lll : (U.z - fIdx.z) * lll + (fIdx.z - l.z) * llU;\n    float k2 = l.z == U.z ? lUl : (U.z - fIdx.z) * lUl + (fIdx.z - l.z) * lUU;\n    float k3 = l.z == U.z ? Ull : (U.z - fIdx.z) * Ull + (fIdx.z - l.z) * UlU;\n    float k4 = l.z == U.z ? UUl : (U.z - fIdx.z) * UUl + (fIdx.z - l.z) * UUU;\n\n    float j1 = l.y == U.y ? k1 : (U.y - fIdx.y) * k1 + (fIdx.y - l.y) * k2;\n    float j2 = l.y == U.y ? k3 : (U.y - fIdx.y) * k3 + (fIdx.y - l.y) * k4;\n\n    return l.x == U.x ? j1 : (U.x - fIdx.x) * j1 + (fIdx.x - l.x) * j2;\n}\n\nbool fluid(ivec3 cell) {\n    return gridAt(u_types, cell, u_count, u_texLength).r == 1.0;\n}\n\n// At each texel the three lower faces can belong to different layers.\n// Pack their validity flags in the unused alpha channel between passes.\nvec3 knownFaces(ivec3 cell, float flags) {\n    if (!u_first) return mod(floor(flags / vec3(1.0, 2.0, 4.0)), 2.0);\n    if (fluid(cell)) return vec3(1.0);\n    return vec3(cell.x > 0 && fluid(cell - ivec3(1,0,0)),\n                cell.y > 0 && fluid(cell - ivec3(0,1,0)),\n                cell.z > 0 && fluid(cell - ivec3(0,0,1)));\n}\n\nvoid accumulate(ivec3 center, ivec3 offset, inout vec3 sum, inout vec3 weights) {\n    ivec3 cell = center + offset;\n    if (!checkIdx(cell, u_count - 1)) return;\n    vec4 v = gridAt(u_grid, cell, u_count, u_texLength);\n    vec3 known = knownFaces(cell, v.w);\n    // The single-layer transfer uses only neighbors transverse to each face.\n    if (!u_extend) known *= 1.0 - abs(vec3(offset));\n    sum += v.xyz * known;\n    weights += known;\n}\n\nvoid main() {\n    ivec3 cell = UVtoXYZ(f_uv, u_texLength, u_count);\n    vec4 v = texture2D(u_grid, f_uv);\n    if (!checkIdx(cell, u_count - 1)) {\n        gl_FragColor = v;\n        return;\n    }\n\n    vec3 known = knownFaces(cell, v.w);\n    // Preserve the normal component on a wall, including the original\n    // pre-projection velocity needed to compute the FLIP increment.\n    vec3 writable = (1.0 - known) * sign(vec3(cell));\n    if (any(greaterThan(writable, vec3(0.0)))) {\n        vec3 sum = vec3(0.0), weights = vec3(0.0);\n        accumulate(cell,  ivec3(1,0,0), sum, weights);\n        accumulate(cell, -ivec3(1,0,0), sum, weights);\n        accumulate(cell,  ivec3(0,1,0), sum, weights);\n        accumulate(cell, -ivec3(0,1,0), sum, weights);\n        accumulate(cell,  ivec3(0,0,1), sum, weights);\n        accumulate(cell, -ivec3(0,0,1), sum, weights);\n        vec3 fill = writable * sign(weights);\n        v.xyz = mix(v.xyz, sum / max(weights, vec3(1.0)), fill);\n        known += fill;\n    }\n    gl_FragColor = vec4(v.xyz, dot(known, vec3(1.0, 2.0, 4.0)));\n}\n"
-
-/***/ }),
-/* 42 */
-/***/ (function(module, exports) {
-
-	module.exports = "attribute float v_id;\nuniform sampler2D u_particles;\nuniform sampler2D u_gA;\nuniform sampler2D u_gOld;\nuniform float u_cellSize;\nuniform vec3 u_min;\nuniform vec3 u_max;\nuniform ivec3 u_count;\nuniform int u_particleTexLength;\nuniform int u_gridTexLength;\nuniform float u_t;\nuniform float u_smooth;\nuniform bool u_midpoint;\nvarying vec4 val;\n\nivec3 toXYZ(int idx, ivec3 count) {\n    int z = idx / (count.x * count.y);\n    int y = (idx - z * (count.x * count.y)) / count.x;\n    int x = idx - y * count.x - z * (count.x * count.y);\n\n    return ivec3(x,y,z);\n}\n\nint toFlat(ivec3 idx, ivec3 count) {\n    return idx.x + idx.y * count.x + idx.z * count.x * count.y;\n}\n\nivec3 UVtoXYZ(vec2 uv, int texLength, ivec3 count) {\n    ivec2 pIdx = ivec2(floor(float(texLength) * uv));\n    int idx = pIdx.x + pIdx.y * texLength;\n    return toXYZ(idx, count);\n}\n\nvec2 XYZtoUV(ivec3 idx, int texLength, ivec3 count) {\n    int i = toFlat(idx, count);\n    int v = i / texLength;\n    int u = i - v * texLength;\n    return (vec2(u, v) + 0.5) / float(texLength);\n}\n\nvec4 gridAt(sampler2D grid, ivec3 idx, ivec3 count, int texLength) {\n    vec2 uv = XYZtoUV(idx, texLength, count);\n    \n    return texture2D(grid, uv);\n}\n\nfloat gridComponentAt(sampler2D grid, ivec3 idx, ivec3 count, int texLength, int c) {\n    vec2 uv = XYZtoUV(idx, texLength, count);\n    \n    if (c == 0) return texture2D(grid, uv)[0];\n    if (c == 1) return texture2D(grid, uv)[1];\n    if (c == 2) return texture2D(grid, uv)[2];\n    if (c == 3) return texture2D(grid, uv)[3];\n    return 0.0;\n}\n\nbool checkIdx(ivec3 idx, ivec3 count) {\n    return all(greaterThanEqual(idx, ivec3(0,0,0))) && all(lessThan(idx, count));\n}\n\nivec3 clampIdx(ivec3 idx, ivec3 low, ivec3 high) {\n    return ivec3(clamp(vec3(idx), vec3(low), vec3(high)));\n}\n\nvec3 fractionalIndexOf(vec3 pos, vec3 min, float cellSize) {\n    return (pos - min) / cellSize;\n}\n\nivec3 indexOf(vec3 pos, vec3 min, float cellSize) {\n    return ivec3(floor(fractionalIndexOf(pos, min, cellSize)));\n}\n\nvec3 positionOf(ivec3 idx, vec3 min, float cellSize) {\n    return vec3(idx)*cellSize + min;\n}\n\n// Scatter and gather must clamp to the same staggered face lattice.\nvec3 faceIndex(vec3 pos, vec3 min, vec3 offset, ivec3 count, float cellSize) {\n    vec3 fIdx = fractionalIndexOf(pos, min, cellSize) + offset;\n    return clamp(fIdx, vec3(0.0), vec3(count - 1) - ceil(abs(offset)));\n}\n\nvec4 gridInterpolate(sampler2D grid, vec3 pos, vec3 min, vec3 offset, ivec3 count, int texLength, float cellSize) {\n    \n    vec3 fIdx = faceIndex(pos, min, offset, count, cellSize);\n    vec3 l = floor(fIdx);\n    vec3 U = ceil(fIdx);\n\n    vec4 lll = gridAt(grid, ivec3(l.x, l.y, l.z), count, texLength);\n    vec4 llU = gridAt(grid, ivec3(l.x, l.y, U.z), count, texLength);\n    vec4 lUl = gridAt(grid, ivec3(l.x, U.y, l.z), count, texLength);\n    vec4 lUU = gridAt(grid, ivec3(l.x, U.y, U.z), count, texLength);\n    vec4 Ull = gridAt(grid, ivec3(U.x, l.y, l.z), count, texLength);\n    vec4 UlU = gridAt(grid, ivec3(U.x, l.y, U.z), count, texLength);\n    vec4 UUl = gridAt(grid, ivec3(U.x, U.y, l.z), count, texLength);\n    vec4 UUU = gridAt(grid, ivec3(U.x, U.y, U.z), count, texLength);\n\n    vec4 k1 = l.z == U.z ? lll : (U.z - fIdx.z) * lll + (fIdx.z - l.z) * llU;\n    vec4 k2 = l.z == U.z ? lUl : (U.z - fIdx.z) * lUl + (fIdx.z - l.z) * lUU;\n    vec4 k3 = l.z == U.z ? Ull : (U.z - fIdx.z) * Ull + (fIdx.z - l.z) * UlU;\n    vec4 k4 = l.z == U.z ? UUl : (U.z - fIdx.z) * UUl + (fIdx.z - l.z) * UUU;\n\n    vec4 j1 = l.y == U.y ? k1 : (U.y - fIdx.y) * k1 + (fIdx.y - l.y) * k2;\n    vec4 j2 = l.y == U.y ? k3 : (U.y - fIdx.y) * k3 + (fIdx.y - l.y) * k4;\n\n    return l.x == U.x ? j1 : (U.x - fIdx.x) * j1 + (fIdx.x - l.x) * j2;\n}\n\nfloat gridComponentInterpolate(sampler2D grid, vec3 pos, vec3 min, vec3 offset, ivec3 count, int texLength, float cellSize, int c) {\n    \n    vec3 fIdx = faceIndex(pos, min, offset, count, cellSize);\n    vec3 l = floor(fIdx);\n    vec3 U = ceil(fIdx);\n\n    float lll = gridComponentAt(grid, ivec3(l.x, l.y, l.z), count, texLength, c);\n    float llU = gridComponentAt(grid, ivec3(l.x, l.y, U.z), count, texLength, c);\n    float lUl = gridComponentAt(grid, ivec3(l.x, U.y, l.z), count, texLength, c);\n    float lUU = gridComponentAt(grid, ivec3(l.x, U.y, U.z), count, texLength, c);\n    float Ull = gridComponentAt(grid, ivec3(U.x, l.y, l.z), count, texLength, c);\n    float UlU = gridComponentAt(grid, ivec3(U.x, l.y, U.z), count, texLength, c);\n    float UUl = gridComponentAt(grid, ivec3(U.x, U.y, l.z), count, texLength, c);\n    float UUU = gridComponentAt(grid, ivec3(U.x, U.y, U.z), count, texLength, c);\n\n    float k1 = l.z == U.z ? lll : (U.z - fIdx.z) * lll + (fIdx.z - l.z) * llU;\n    float k2 = l.z == U.z ? lUl : (U.z - fIdx.z) * lUl + (fIdx.z - l.z) * lUU;\n    float k3 = l.z == U.z ? Ull : (U.z - fIdx.z) * Ull + (fIdx.z - l.z) * UlU;\n    float k4 = l.z == U.z ? UUl : (U.z - fIdx.z) * UUl + (fIdx.z - l.z) * UUU;\n\n    float j1 = l.y == U.y ? k1 : (U.y - fIdx.y) * k1 + (fIdx.y - l.y) * k2;\n    float j2 = l.y == U.y ? k3 : (U.y - fIdx.y) * k3 + (fIdx.y - l.y) * k4;\n\n    return l.x == U.x ? j1 : (U.x - fIdx.x) * j1 + (fIdx.x - l.x) * j2;\n}\n\nvec3 velocityAt(sampler2D grid, vec3 pos) {\n    return vec3(\n        gridComponentInterpolate(grid, pos, u_min, -vec3(0,0.5,0.5), u_count, u_gridTexLength, u_cellSize, 0),\n        gridComponentInterpolate(grid, pos, u_min, -vec3(0.5,0,0.5), u_count, u_gridTexLength, u_cellSize, 1),\n        gridComponentInterpolate(grid, pos, u_min, -vec3(0.5,0.5,0), u_count, u_gridTexLength, u_cellSize, 2)\n    );\n}\n\nvoid main() {\n    int id = int(v_id);\n    int pixel = 2 * (id / 2);\n    int row = pixel / u_particleTexLength;\n    vec2 uv = (vec2(pixel - row * u_particleTexLength, row) + 0.5) / float(u_particleTexLength);\n    vec4 pos = texture2D(u_particles, uv);\n    vec2 velUV = uv + vec2(1.0 / float(u_particleTexLength), 0.0);\n    vec4 vel = texture2D(u_particles, velUV);\n    vec3 current = velocityAt(u_gA, pos.xyz);\n\n    // Each marker represents a volume of fluid. Clip its center half a\n    // particle spacing inside every wall, away from the zero-flux face.\n    vec3 inset = min(vec3(vel.w), 0.5 * (u_max - u_min));\n    vec3 lo = u_min + inset;\n    vec3 hi = u_max - inset;\n\n    if (id == pixel && u_t == 0.0) {\n        val = pos;\n    } else if (id == pixel && u_midpoint) {\n        // Follow the projected velocity field with a midpoint (RK2) step.\n        vec3 mid = clamp(pos.xyz + 0.5 * u_t * current, lo, hi);\n        val = vec4(clamp(pos.xyz + u_t * velocityAt(u_gA, mid), lo, hi), pos.w);\n    } else {\n        // The FLIP increment is sampled at the original particle position.\n        vec3 flip = vel.xyz + (current - velocityAt(u_gOld, pos.xyz));\n        vec3 next = (1.0 - u_smooth) * flip + u_smooth * current;\n        if (id == pixel) {\n            val = vec4(clamp(pos.xyz + u_t * next, lo, hi), pos.w);\n        } else {\n            uv = velUV;\n            val = vec4(next, vel.w);\n        }\n    }\n    gl_Position = vec4(uv * 2.0 - 1.0, 0.0, 1.0);\n    gl_PointSize = 1.0;\n}\n"
-
-/***/ }),
-/* 43 */
-/***/ (function(module, exports) {
-
 	module.exports = "\nprecision highp float;\n\nvarying vec4 val;\n\nvoid main() {\n    gl_FragColor = val;\n}"
 
 /***/ }),
-/* 44 */
+/* 41 */
 /***/ (function(module, exports, __webpack_require__) {
 
-	module.exports = __webpack_require__(45)
-	module.exports.color = __webpack_require__(46)
+	module.exports = __webpack_require__(42)
+	module.exports.color = __webpack_require__(43)
 
 /***/ }),
-/* 45 */
+/* 42 */
 /***/ (function(module, exports) {
 
 	/**
@@ -49534,7 +49306,7 @@
 	dat.utils.common);
 
 /***/ }),
-/* 46 */
+/* 43 */
 /***/ (function(module, exports) {
 
 	/**

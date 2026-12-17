@@ -5,7 +5,6 @@ uniform sampler2D u_pre;
 uniform ivec3 u_count;
 uniform int u_texLength;
 uniform int u_step;
-uniform bool u_setS;
 varying vec2 f_uv;
 
 @import ./include/grid;
@@ -37,6 +36,5 @@ void main() {
                   + neighborValue(idx - ivec3(0,0,1)) + neighborValue(idx + ivec3(0,0,1));
         curr.z += factor.x * sum;
     }
-    if (u_step == 1 && u_setS) curr.w = curr.z;
     gl_FragColor = curr;
 }

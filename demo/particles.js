@@ -50,17 +50,14 @@ export function _ParticleBuffer(gl) {
       },
 
       create: () => {
-        // particleBuffer.buffer = Float32Array.from(particles)
-
-        var minPixels = particles.length / 3
-        particleBuffer.textureLength = Math.pow(2, Math.ceil(Math.log2(Math.ceil(Math.sqrt(minPixels)))))
-
-        var ids = new Float32Array(particleBuffer.length);
-        particleBuffer.buffer = new Float32Array(4*particleBuffer.textureLength * particleBuffer.textureLength)
-        for (let i = 0; i < particles.length; ++i) {
-          particleBuffer.buffer[i] = particles[i]
-          ids[i] = i
-        }
+        // Two adjacent RGBA texels per particle. Keep rows even so
+        // position and velocity always share a row.
+        const size = 2 * Math.max(1, Math.ceil(Math.sqrt(particleBuffer.length / 2)))
+        particleBuffer.textureLength = size
+        particleBuffer.buffer = new Float32Array(4 * size * size)
+        particleBuffer.buffer.set(particles)
+        const ids = new Float32Array(particleBuffer.length)
+        for (let i = 0; i < ids.length; ++i) ids[i] = i
 
         particleBuffer.A = {
           tex: gl.createTexture(),

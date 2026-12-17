@@ -44,7 +44,7 @@ The following will be an abbreviated breakdown of how all of the steps in the fl
 
 The MAC grid stores velocity components on staggered faces. For each component, the shader locates the particle on that face lattice and transfers velocity to the eight surrounding samples. The weight is the product of three linear factors, each equal to `max(1 - abs(distance), 0)` in cell widths. Both transfer directions clamp to the same face bounds and use the same trilinear weights.
 
-The 24 scatter draws cover three components and eight offsets. Additive blending accumulates `(weight × velocity, weight)` in the red and green channels. A fullscreen pass divides each weighted sum by its weight sum and packs the three components into one texture. On devices without `EXT_float_blend`, only these local sums use half precision. Particle state, grid velocities and the pressure solver stay in 32-bit floating point.
+The scatter textures store XY slices side by side in tiles. Each of three draws handles one velocity component. A 2×2 point covers four XY neighbors and writes two pairs of (weighted velocity, weight) for the adjacent Z slices into RG and BA. The normalization pass combines each slice's RG sums with the previous slice's BA sums before dividing. This covers the same 24 samples with three vertices per particle. On devices without `EXT_float_blend`, only these local sums use half precision. Particle state, grid velocities and the pressure solver stay in 32-bit floating point.
 
 ### Mark-Cells
 
@@ -68,18 +68,18 @@ The system is solved using the [preconditioned conjugate gradient method](https:
 
 __Preconditioning__
 
-The default solver uses the Incomplete Poisson preconditioner (IPP). Let `L` be the strictly lower triangular part of the pressure matrix and `D` its diagonal. With `H = I - L D⁻¹`, the approximate inverse is `H Hᵀ`. Two fullscreen passes compute `z = H Hᵀ r`.
+The default solver uses the Incomplete Poisson preconditioner (IPP). Let `L` be the strictly lower triangular part of the pressure matrix and `D` its diagonal. With `H = I - L D⁻¹`, the approximate inverse is `H Hᵀ`. The same shader that updates the pressure and residual computes `z = H Hᵀ r`. It evaluates the following two expressions together, reconstructing neighboring values of `q` from the residual stencil.
 
 1. Compute `q = r - D⁻¹ Lᵀ r` using the three positive neighbors and the current cell's diagonal.
 2. Compute `z = q - L D⁻¹ q` using the three negative neighbors and their diagonals.
 
 Disabling IPP while keeping preconditioning enabled selects red-black IC(0). Every face neighbor has the opposite color, so red pivots are independent and black pivots depend only on red ones. The solver builds the inverse pivots once per time step, then applies the two triangular factors in two passes per iteration.
 
-PCG starts with `s = z`. Subsequent iterations preserve the previous direction until the update `s = z + βs`. With preconditioning disabled, plain CG uses the residual in place of `z`.
+PCG starts with `s = z`. Subsequent iterations preserve the previous direction until the update `s = z + βs`. The matrix-vector pass computes this update at each stencil sample while forming `As`. With preconditioning disabled, plain CG uses the residual in place of `z`.
 
 __Dot Products__
 
-The solver computes `rᵀz` once before the loop. Each iteration computes `sᵀAs` and the next `rᵀz`. Devices with `EXT_float_blend` accumulate the products directly by additive blending. Otherwise, a fragment shader sums 8×8 tiles, repeating on progressively smaller textures until one value remains. This avoids overflowing a half-precision accumulator or losing small residuals. Two rows of a small texture alternate between the old and new values so the next iteration can reuse the result.
+The solver computes `rᵀz` once before the loop. Each iteration computes `sᵀAs` and the next `rᵀz`. Blending all the products into one pixel forces the GPU to serialize the additions. Instead, each fragment sums an independent 14×14 tile in 32-bit floating point. Larger grids repeat this step until at most one tile remains. The four vertices of the next fullscreen draw sum those partial results and compute the same scalar ratio (`α` or `β`). The fragment shader receives that ratio directly. The solver keeps two sets of partial sums for the current and previous `rᵀz` and one for `sᵀAs`. No CPU readback is required.
 
 ### Velocity Extrapolation
 
@@ -96,6 +96,8 @@ The default midpoint step estimates the halfway position using the projected gri
 The wall face has zero normal grid velocity. A point placed exactly on that face can keep sampling zero even when nearby fluid moves away. For box-seeded particles, the shader limits the marker center to half the initial particle spacing from each wall. The spacing comes from the region's particle density. This is a geometric approximation to the volume represented by a marker. It applies equally on all six faces and adds no velocity or bounce. The pressure grid retains its full size.
 
 ## Performance
+
+For the default grid, each IPP iteration takes four draws. Two evaluate the search direction and pressure updates and two reduce the dot products. This preserves the selected iteration count. The two particle textures each use the smallest even square that fits all position/velocity pairs.
 
 The following measurements are historical and predate the solver corrections.
 
@@ -119,4 +121,4 @@ The following measurements are historical and predate the solver corrections.
 
 ## WebGL regression tests
 
-Run `npm run test:server` and open [the test page](http://127.0.0.1:8738/test/) in a browser with WebGL2 and floating-point render targets. The tests run the production shaders on a small non-cubic grid. They always exercise the fallback and also run the 32-bit blending path when supported. They check trilinear scatter, occupied cells, particle interpolation, wall flux, pressure residual and final fluid divergence in all three solver modes. They also check both advection paths, the preservation of uniform motion at four alignments, and whether an isolated droplet can leave the ceiling under gravity. Readbacks are confined to the tests and debug views.
+Run `npm run test:server` and open [the test page](http://127.0.0.1:8738/test/) in a browser with WebGL2 and floating-point render targets. The tests run the production shaders on a small non-cubic grid. They always exercise the fallback and also run the 32-bit blending path when supported. They check trilinear scatter, occupied cells, particle interpolation, wall flux, pressure residual and final fluid divergence in all three solver modes. They also check both advection paths, the preservation of uniform motion at four alignments, and whether an isolated droplet can leave the ceiling under gravity. A larger grid checks multi-level reduction and the pressure stencil at all eight corners against an independent CPU solve. Readbacks are confined to the tests and debug views.
