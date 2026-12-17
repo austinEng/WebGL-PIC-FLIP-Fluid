@@ -1,6 +1,6 @@
 import Bound from '../demo/bound'
 import MAC from '../demo/grid'
-import {_ParticleBuffer} from '../demo/particles'
+import {_ParticleBuffer, BoxRegion} from '../demo/particles'
 import Simulation from '../demo/sim'
 
 const results = document.getElementById('results')
@@ -264,6 +264,36 @@ function run(allowFloatBlend) {
     particles.buffer.set(initial)
     log((midpoint ? 'Midpoint (default)' : 'Euler') + ' advection and uniform translation passed.')
   }
+
+  // At density 8 the marker spacing is 1/2. Aim a marker at the lid
+  // and check that it stays in contact while the projected flow is up,
+  // then leaves under gravity with no added downward velocity.
+  const drop = new Particles()
+  const contact = grid.max[1] - 0.25
+  drop.addRegion(new BoxRegion(8, new Bound({
+    minX: 3.5, minY: contact, minZ: 3.5, maxX: 3.6, maxY: contact + 0.1, maxZ: 3.6
+  })))
+  drop.create()
+  check(drop.length === 1, 'Single ceiling marker')
+  const fall = Sim(grid, drop, 4)
+  for (const midpoint of [false, true]) {
+    drop.buffer[5] = 4
+    gl.bindTexture(gl.TEXTURE_2D, drop.A.tex)
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, drop.textureLength, drop.textureLength,
+                     gl.RGBA, gl.FLOAT, drop.buffer)
+    const settings = {smooth: 5, precondition: true, ipp: true, midpoint}
+    fall.step(dt, settings)
+    const hit = read(drop.A, drop.textureLength)
+    near(hit[1], contact, 'Center limited by particle spacing')
+    check(hit[5] > 0, 'Contact should not reverse particle velocity')
+    near(hit[7], 0.25, 'Preserve the marker half-spacing')
+    for (let i = 0; i < 8; ++i) fall.step(dt, settings)
+    const released = read(drop.A, drop.textureLength)
+    check(released[1] < contact - 0.001 && released[5] < 0, 'Droplet must separate under gravity')
+    near(released[0], 3.5, 'No sideways impulse at the lid')
+    near(released[2], 3.5, 'No lateral drift at the lid')
+  }
+  log('Ceiling contact and release passed for both advection modes.')
 }
 
 try {

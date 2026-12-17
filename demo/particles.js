@@ -37,7 +37,7 @@ export function _ParticleBuffer(gl) {
     
     particleBuffer = {
       addRegion: region => {
-        region.particleIterator((x, y, z) => {
+        region.particleIterator((x, y, z, halfSpacing = 0) => {
           particles.push(x)
           particles.push(y)
           particles.push(z)
@@ -45,7 +45,7 @@ export function _ParticleBuffer(gl) {
           particles.push(0)
           particles.push(0)
           particles.push(0)
-          particles.push(0) // filler
+          particles.push(halfSpacing) // wall clearance for the particle center
         })
       },
 
@@ -121,7 +121,7 @@ export class BoxRegion extends ParticleRegion {
     for (let x = this.bound.minX; x < this.bound.maxX; x += length) {
       for (let y = this.bound.minY; y < this.bound.maxY; y += length) {
         for (let z = this.bound.minZ; z < this.bound.maxZ; z += length) {
-          cb(x, y, z)
+          cb(x, y, z, 0.5 * length)
         }
       }
     }

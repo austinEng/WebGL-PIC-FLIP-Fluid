@@ -434,29 +434,29 @@
 	    });
 	    // With no timestep, a uniformly moving block must keep its speed even
 	    // when its surface lies close to a cell boundary.
-	    var _arr3 = [0.12, 0.49, 0.58, 0.79];
+	    var _arr4 = [0.12, 0.49, 0.58, 0.79];
 	
 	    var _loop6 = function _loop6() {
-	      var offset = _arr3[_i3];
-	      for (var i = 0; i < particles.length; i++) {
-	        particles.buffer.set([2.12 + (i & 1), 2 + offset + (i >> 1 & 1), 2.12 + (i >> 2), 0, 0, 1, 0, 0], 8 * i);
+	      var offset = _arr4[_i4];
+	      for (var _i5 = 0; _i5 < particles.length; _i5++) {
+	        particles.buffer.set([2.12 + (_i5 & 1), 2 + offset + (_i5 >> 1 & 1), 2.12 + (_i5 >> 2), 0, 0, 1, 0, 0], 8 * _i5);
 	      }
 	      resetParticles();
 	      sim.step(0, { smooth: 5, precondition: true, ipp: true, midpoint: midpoint });
 	      var state = read(particles.A, size);
 	
-	      var _loop7 = function _loop7(_i4) {
+	      var _loop7 = function _loop7(_i6) {
 	        axes.forEach(function (a) {
-	          return near(state[8 * _i4 + 4 + a], Number(a === 1), 'Uniform translation');
+	          return near(state[8 * _i6 + 4 + a], Number(a === 1), 'Uniform translation');
 	        });
 	      };
 	
-	      for (var _i4 = 0; _i4 < particles.length; _i4++) {
-	        _loop7(_i4);
+	      for (var _i6 = 0; _i6 < particles.length; _i6++) {
+	        _loop7(_i6);
 	      }
 	    };
 	
-	    for (var _i3 = 0; _i3 < _arr3.length; _i3++) {
+	    for (var _i4 = 0; _i4 < _arr4.length; _i4++) {
 	      _loop6();
 	    }
 	    particles.buffer.set(initial);
@@ -466,6 +466,38 @@
 	  for (var _i2 = 0; _i2 < _arr2.length; _i2++) {
 	    _loop5();
 	  }
+	
+	  // At density 8 the marker spacing is 1/2. Aim a marker at the lid
+	  // and check that it stays in contact while the projected flow is up,
+	  // then leaves under gravity with no added downward velocity.
+	  var drop = new Particles();
+	  var contact = grid.max[1] - 0.25;
+	  drop.addRegion(new _particles.BoxRegion(8, new _bound2.default({
+	    minX: 3.5, minY: contact, minZ: 3.5, maxX: 3.6, maxY: contact + 0.1, maxZ: 3.6
+	  })));
+	  drop.create();
+	  check(drop.length === 1, 'Single ceiling marker');
+	  var fall = Sim(grid, drop, 4);
+	  var _arr3 = [false, true];
+	  for (var _i3 = 0; _i3 < _arr3.length; _i3++) {
+	    var _midpoint = _arr3[_i3];
+	    drop.buffer[5] = 4;
+	    gl.bindTexture(gl.TEXTURE_2D, drop.A.tex);
+	    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, drop.textureLength, drop.textureLength, gl.RGBA, gl.FLOAT, drop.buffer);
+	    var settings = { smooth: 5, precondition: true, ipp: true, midpoint: _midpoint };
+	    fall.step(dt, settings);
+	    var hit = read(drop.A, drop.textureLength);
+	    near(hit[1], contact, 'Center limited by particle spacing');
+	    check(hit[5] > 0, 'Contact should not reverse particle velocity');
+	    near(hit[7], 0.25, 'Preserve the marker half-spacing');
+	    for (var i = 0; i < 8; ++i) {
+	      fall.step(dt, settings);
+	    }var released = read(drop.A, drop.textureLength);
+	    check(released[1] < contact - 0.001 && released[5] < 0, 'Droplet must separate under gravity');
+	    near(released[0], 3.5, 'No sideways impulse at the lid');
+	    near(released[2], 3.5, 'No lateral drift at the lid');
+	  }
+	  log('Ceiling contact and release passed for both advection modes.');
 	}
 	
 	try {
@@ -807,6 +839,8 @@
 	    particleBuffer = {
 	      addRegion: function addRegion(region) {
 	        region.particleIterator(function (x, y, z) {
+	          var halfSpacing = arguments.length > 3 && arguments[3] !== undefined ? arguments[3] : 0;
+	
 	          particles.push(x);
 	          particles.push(y);
 	          particles.push(z);
@@ -814,7 +848,7 @@
 	          particles.push(0);
 	          particles.push(0);
 	          particles.push(0);
-	          particles.push(0); // filler
+	          particles.push(halfSpacing); // wall clearance for the particle center
 	        });
 	      },
 	
@@ -899,7 +933,7 @@
 	      for (var x = this.bound.minX; x < this.bound.maxX; x += length) {
 	        for (var y = this.bound.minY; y < this.bound.maxY; y += length) {
 	          for (var z = this.bound.minZ; z < this.bound.maxZ; z += length) {
-	            cb(x, y, z);
+	            cb(x, y, z, 0.5 * length);
 	          }
 	        }
 	      }
@@ -2044,7 +2078,7 @@
 /* 30 */
 /***/ (function(module, exports) {
 
-	module.exports = "attribute float v_id;\nuniform sampler2D u_particles;\nuniform sampler2D u_gA;\nuniform sampler2D u_gOld;\nuniform float u_cellSize;\nuniform vec3 u_min;\nuniform vec3 u_max;\nuniform ivec3 u_count;\nuniform int u_particleTexLength;\nuniform int u_gridTexLength;\nuniform float u_t;\nuniform float u_smooth;\nuniform bool u_midpoint;\nvarying vec4 val;\n\nivec3 toXYZ(int idx, ivec3 count) {\n    int z = idx / (count.x * count.y);\n    int y = (idx - z * (count.x * count.y)) / count.x;\n    int x = idx - y * count.x - z * (count.x * count.y);\n\n    return ivec3(x,y,z);\n}\n\nint toFlat(ivec3 idx, ivec3 count) {\n    return idx.x + idx.y * count.x + idx.z * count.x * count.y;\n}\n\nivec3 UVtoXYZ(vec2 uv, int texLength, ivec3 count) {\n    ivec2 pIdx = ivec2(floor(float(texLength) * uv));\n    int idx = pIdx.x + pIdx.y * texLength;\n    return toXYZ(idx, count);\n}\n\nvec2 XYZtoUV(ivec3 idx, int texLength, ivec3 count) {\n    int i = toFlat(idx, count);\n    int v = i / texLength;\n    int u = i - v * texLength;\n    return (vec2(u, v) + 0.5) / float(texLength);\n}\n\nvec4 gridAt(sampler2D grid, ivec3 idx, ivec3 count, int texLength) {\n    vec2 uv = XYZtoUV(idx, texLength, count);\n    \n    return texture2D(grid, uv);\n}\n\nfloat gridComponentAt(sampler2D grid, ivec3 idx, ivec3 count, int texLength, int c) {\n    vec2 uv = XYZtoUV(idx, texLength, count);\n    \n    if (c == 0) return texture2D(grid, uv)[0];\n    if (c == 1) return texture2D(grid, uv)[1];\n    if (c == 2) return texture2D(grid, uv)[2];\n    if (c == 3) return texture2D(grid, uv)[3];\n    return 0.0;\n}\n\nbool checkIdx(ivec3 idx, ivec3 count) {\n    return all(greaterThanEqual(idx, ivec3(0,0,0))) && all(lessThan(idx, count));\n}\n\nivec3 clampIdx(ivec3 idx, ivec3 low, ivec3 high) {\n    return ivec3(clamp(vec3(idx), vec3(low), vec3(high)));\n}\n\nvec3 fractionalIndexOf(vec3 pos, vec3 min, float cellSize) {\n    return (pos - min) / cellSize;\n}\n\nivec3 indexOf(vec3 pos, vec3 min, float cellSize) {\n    return ivec3(floor(fractionalIndexOf(pos, min, cellSize)));\n}\n\nvec3 positionOf(ivec3 idx, vec3 min, float cellSize) {\n    return vec3(idx)*cellSize + min;\n}\n\n// Scatter and gather must clamp to the same staggered face lattice.\nvec3 faceIndex(vec3 pos, vec3 min, vec3 offset, ivec3 count, float cellSize) {\n    vec3 fIdx = fractionalIndexOf(pos, min, cellSize) + offset;\n    return clamp(fIdx, vec3(0.0), vec3(count - 1) - ceil(abs(offset)));\n}\n\nvec4 gridInterpolate(sampler2D grid, vec3 pos, vec3 min, vec3 offset, ivec3 count, int texLength, float cellSize) {\n    \n    vec3 fIdx = faceIndex(pos, min, offset, count, cellSize);\n    vec3 l = floor(fIdx);\n    vec3 U = ceil(fIdx);\n\n    vec4 lll = gridAt(grid, ivec3(l.x, l.y, l.z), count, texLength);\n    vec4 llU = gridAt(grid, ivec3(l.x, l.y, U.z), count, texLength);\n    vec4 lUl = gridAt(grid, ivec3(l.x, U.y, l.z), count, texLength);\n    vec4 lUU = gridAt(grid, ivec3(l.x, U.y, U.z), count, texLength);\n    vec4 Ull = gridAt(grid, ivec3(U.x, l.y, l.z), count, texLength);\n    vec4 UlU = gridAt(grid, ivec3(U.x, l.y, U.z), count, texLength);\n    vec4 UUl = gridAt(grid, ivec3(U.x, U.y, l.z), count, texLength);\n    vec4 UUU = gridAt(grid, ivec3(U.x, U.y, U.z), count, texLength);\n\n    vec4 k1 = l.z == U.z ? lll : (U.z - fIdx.z) * lll + (fIdx.z - l.z) * llU;\n    vec4 k2 = l.z == U.z ? lUl : (U.z - fIdx.z) * lUl + (fIdx.z - l.z) * lUU;\n    vec4 k3 = l.z == U.z ? Ull : (U.z - fIdx.z) * Ull + (fIdx.z - l.z) * UlU;\n    vec4 k4 = l.z == U.z ? UUl : (U.z - fIdx.z) * UUl + (fIdx.z - l.z) * UUU;\n\n    vec4 j1 = l.y == U.y ? k1 : (U.y - fIdx.y) * k1 + (fIdx.y - l.y) * k2;\n    vec4 j2 = l.y == U.y ? k3 : (U.y - fIdx.y) * k3 + (fIdx.y - l.y) * k4;\n\n    return l.x == U.x ? j1 : (U.x - fIdx.x) * j1 + (fIdx.x - l.x) * j2;\n}\n\nfloat gridComponentInterpolate(sampler2D grid, vec3 pos, vec3 min, vec3 offset, ivec3 count, int texLength, float cellSize, int c) {\n    \n    vec3 fIdx = faceIndex(pos, min, offset, count, cellSize);\n    vec3 l = floor(fIdx);\n    vec3 U = ceil(fIdx);\n\n    float lll = gridComponentAt(grid, ivec3(l.x, l.y, l.z), count, texLength, c);\n    float llU = gridComponentAt(grid, ivec3(l.x, l.y, U.z), count, texLength, c);\n    float lUl = gridComponentAt(grid, ivec3(l.x, U.y, l.z), count, texLength, c);\n    float lUU = gridComponentAt(grid, ivec3(l.x, U.y, U.z), count, texLength, c);\n    float Ull = gridComponentAt(grid, ivec3(U.x, l.y, l.z), count, texLength, c);\n    float UlU = gridComponentAt(grid, ivec3(U.x, l.y, U.z), count, texLength, c);\n    float UUl = gridComponentAt(grid, ivec3(U.x, U.y, l.z), count, texLength, c);\n    float UUU = gridComponentAt(grid, ivec3(U.x, U.y, U.z), count, texLength, c);\n\n    float k1 = l.z == U.z ? lll : (U.z - fIdx.z) * lll + (fIdx.z - l.z) * llU;\n    float k2 = l.z == U.z ? lUl : (U.z - fIdx.z) * lUl + (fIdx.z - l.z) * lUU;\n    float k3 = l.z == U.z ? Ull : (U.z - fIdx.z) * Ull + (fIdx.z - l.z) * UlU;\n    float k4 = l.z == U.z ? UUl : (U.z - fIdx.z) * UUl + (fIdx.z - l.z) * UUU;\n\n    float j1 = l.y == U.y ? k1 : (U.y - fIdx.y) * k1 + (fIdx.y - l.y) * k2;\n    float j2 = l.y == U.y ? k3 : (U.y - fIdx.y) * k3 + (fIdx.y - l.y) * k4;\n\n    return l.x == U.x ? j1 : (U.x - fIdx.x) * j1 + (fIdx.x - l.x) * j2;\n}\n\nvec3 velocityAt(sampler2D grid, vec3 pos) {\n    return vec3(\n        gridComponentInterpolate(grid, pos, u_min, -vec3(0,0.5,0.5), u_count, u_gridTexLength, u_cellSize, 0),\n        gridComponentInterpolate(grid, pos, u_min, -vec3(0.5,0,0.5), u_count, u_gridTexLength, u_cellSize, 1),\n        gridComponentInterpolate(grid, pos, u_min, -vec3(0.5,0.5,0), u_count, u_gridTexLength, u_cellSize, 2)\n    );\n}\n\nvoid main() {\n    int id = int(v_id);\n    int pixel = 2 * (id / 2);\n    int row = pixel / u_particleTexLength;\n    vec2 uv = (vec2(pixel - row * u_particleTexLength, row) + 0.5) / float(u_particleTexLength);\n    vec4 pos = texture2D(u_particles, uv);\n    vec3 current = velocityAt(u_gA, pos.xyz);\n\n    if (id == pixel && u_midpoint) {\n        // Follow the projected velocity field with a midpoint (RK2) step.\n        vec3 mid = clamp(pos.xyz + 0.5 * u_t * current, u_min, u_max);\n        val = vec4(clamp(pos.xyz + u_t * velocityAt(u_gA, mid), u_min, u_max), pos.w);\n    } else {\n        // The FLIP increment is sampled at the original particle position.\n        vec2 velUV = uv + vec2(1.0 / float(u_particleTexLength), 0.0);\n        vec4 vel = texture2D(u_particles, velUV);\n        vec3 flip = vel.xyz + (current - velocityAt(u_gOld, pos.xyz));\n        vec3 next = (1.0 - u_smooth) * flip + u_smooth * current;\n        if (id == pixel) {\n            val = vec4(clamp(pos.xyz + u_t * next, u_min, u_max), pos.w);\n        } else {\n            uv = velUV;\n            val = vec4(next, vel.w);\n        }\n    }\n    gl_Position = vec4(uv * 2.0 - 1.0, 0.0, 1.0);\n    gl_PointSize = 1.0;\n}\n"
+	module.exports = "attribute float v_id;\nuniform sampler2D u_particles;\nuniform sampler2D u_gA;\nuniform sampler2D u_gOld;\nuniform float u_cellSize;\nuniform vec3 u_min;\nuniform vec3 u_max;\nuniform ivec3 u_count;\nuniform int u_particleTexLength;\nuniform int u_gridTexLength;\nuniform float u_t;\nuniform float u_smooth;\nuniform bool u_midpoint;\nvarying vec4 val;\n\nivec3 toXYZ(int idx, ivec3 count) {\n    int z = idx / (count.x * count.y);\n    int y = (idx - z * (count.x * count.y)) / count.x;\n    int x = idx - y * count.x - z * (count.x * count.y);\n\n    return ivec3(x,y,z);\n}\n\nint toFlat(ivec3 idx, ivec3 count) {\n    return idx.x + idx.y * count.x + idx.z * count.x * count.y;\n}\n\nivec3 UVtoXYZ(vec2 uv, int texLength, ivec3 count) {\n    ivec2 pIdx = ivec2(floor(float(texLength) * uv));\n    int idx = pIdx.x + pIdx.y * texLength;\n    return toXYZ(idx, count);\n}\n\nvec2 XYZtoUV(ivec3 idx, int texLength, ivec3 count) {\n    int i = toFlat(idx, count);\n    int v = i / texLength;\n    int u = i - v * texLength;\n    return (vec2(u, v) + 0.5) / float(texLength);\n}\n\nvec4 gridAt(sampler2D grid, ivec3 idx, ivec3 count, int texLength) {\n    vec2 uv = XYZtoUV(idx, texLength, count);\n    \n    return texture2D(grid, uv);\n}\n\nfloat gridComponentAt(sampler2D grid, ivec3 idx, ivec3 count, int texLength, int c) {\n    vec2 uv = XYZtoUV(idx, texLength, count);\n    \n    if (c == 0) return texture2D(grid, uv)[0];\n    if (c == 1) return texture2D(grid, uv)[1];\n    if (c == 2) return texture2D(grid, uv)[2];\n    if (c == 3) return texture2D(grid, uv)[3];\n    return 0.0;\n}\n\nbool checkIdx(ivec3 idx, ivec3 count) {\n    return all(greaterThanEqual(idx, ivec3(0,0,0))) && all(lessThan(idx, count));\n}\n\nivec3 clampIdx(ivec3 idx, ivec3 low, ivec3 high) {\n    return ivec3(clamp(vec3(idx), vec3(low), vec3(high)));\n}\n\nvec3 fractionalIndexOf(vec3 pos, vec3 min, float cellSize) {\n    return (pos - min) / cellSize;\n}\n\nivec3 indexOf(vec3 pos, vec3 min, float cellSize) {\n    return ivec3(floor(fractionalIndexOf(pos, min, cellSize)));\n}\n\nvec3 positionOf(ivec3 idx, vec3 min, float cellSize) {\n    return vec3(idx)*cellSize + min;\n}\n\n// Scatter and gather must clamp to the same staggered face lattice.\nvec3 faceIndex(vec3 pos, vec3 min, vec3 offset, ivec3 count, float cellSize) {\n    vec3 fIdx = fractionalIndexOf(pos, min, cellSize) + offset;\n    return clamp(fIdx, vec3(0.0), vec3(count - 1) - ceil(abs(offset)));\n}\n\nvec4 gridInterpolate(sampler2D grid, vec3 pos, vec3 min, vec3 offset, ivec3 count, int texLength, float cellSize) {\n    \n    vec3 fIdx = faceIndex(pos, min, offset, count, cellSize);\n    vec3 l = floor(fIdx);\n    vec3 U = ceil(fIdx);\n\n    vec4 lll = gridAt(grid, ivec3(l.x, l.y, l.z), count, texLength);\n    vec4 llU = gridAt(grid, ivec3(l.x, l.y, U.z), count, texLength);\n    vec4 lUl = gridAt(grid, ivec3(l.x, U.y, l.z), count, texLength);\n    vec4 lUU = gridAt(grid, ivec3(l.x, U.y, U.z), count, texLength);\n    vec4 Ull = gridAt(grid, ivec3(U.x, l.y, l.z), count, texLength);\n    vec4 UlU = gridAt(grid, ivec3(U.x, l.y, U.z), count, texLength);\n    vec4 UUl = gridAt(grid, ivec3(U.x, U.y, l.z), count, texLength);\n    vec4 UUU = gridAt(grid, ivec3(U.x, U.y, U.z), count, texLength);\n\n    vec4 k1 = l.z == U.z ? lll : (U.z - fIdx.z) * lll + (fIdx.z - l.z) * llU;\n    vec4 k2 = l.z == U.z ? lUl : (U.z - fIdx.z) * lUl + (fIdx.z - l.z) * lUU;\n    vec4 k3 = l.z == U.z ? Ull : (U.z - fIdx.z) * Ull + (fIdx.z - l.z) * UlU;\n    vec4 k4 = l.z == U.z ? UUl : (U.z - fIdx.z) * UUl + (fIdx.z - l.z) * UUU;\n\n    vec4 j1 = l.y == U.y ? k1 : (U.y - fIdx.y) * k1 + (fIdx.y - l.y) * k2;\n    vec4 j2 = l.y == U.y ? k3 : (U.y - fIdx.y) * k3 + (fIdx.y - l.y) * k4;\n\n    return l.x == U.x ? j1 : (U.x - fIdx.x) * j1 + (fIdx.x - l.x) * j2;\n}\n\nfloat gridComponentInterpolate(sampler2D grid, vec3 pos, vec3 min, vec3 offset, ivec3 count, int texLength, float cellSize, int c) {\n    \n    vec3 fIdx = faceIndex(pos, min, offset, count, cellSize);\n    vec3 l = floor(fIdx);\n    vec3 U = ceil(fIdx);\n\n    float lll = gridComponentAt(grid, ivec3(l.x, l.y, l.z), count, texLength, c);\n    float llU = gridComponentAt(grid, ivec3(l.x, l.y, U.z), count, texLength, c);\n    float lUl = gridComponentAt(grid, ivec3(l.x, U.y, l.z), count, texLength, c);\n    float lUU = gridComponentAt(grid, ivec3(l.x, U.y, U.z), count, texLength, c);\n    float Ull = gridComponentAt(grid, ivec3(U.x, l.y, l.z), count, texLength, c);\n    float UlU = gridComponentAt(grid, ivec3(U.x, l.y, U.z), count, texLength, c);\n    float UUl = gridComponentAt(grid, ivec3(U.x, U.y, l.z), count, texLength, c);\n    float UUU = gridComponentAt(grid, ivec3(U.x, U.y, U.z), count, texLength, c);\n\n    float k1 = l.z == U.z ? lll : (U.z - fIdx.z) * lll + (fIdx.z - l.z) * llU;\n    float k2 = l.z == U.z ? lUl : (U.z - fIdx.z) * lUl + (fIdx.z - l.z) * lUU;\n    float k3 = l.z == U.z ? Ull : (U.z - fIdx.z) * Ull + (fIdx.z - l.z) * UlU;\n    float k4 = l.z == U.z ? UUl : (U.z - fIdx.z) * UUl + (fIdx.z - l.z) * UUU;\n\n    float j1 = l.y == U.y ? k1 : (U.y - fIdx.y) * k1 + (fIdx.y - l.y) * k2;\n    float j2 = l.y == U.y ? k3 : (U.y - fIdx.y) * k3 + (fIdx.y - l.y) * k4;\n\n    return l.x == U.x ? j1 : (U.x - fIdx.x) * j1 + (fIdx.x - l.x) * j2;\n}\n\nvec3 velocityAt(sampler2D grid, vec3 pos) {\n    return vec3(\n        gridComponentInterpolate(grid, pos, u_min, -vec3(0,0.5,0.5), u_count, u_gridTexLength, u_cellSize, 0),\n        gridComponentInterpolate(grid, pos, u_min, -vec3(0.5,0,0.5), u_count, u_gridTexLength, u_cellSize, 1),\n        gridComponentInterpolate(grid, pos, u_min, -vec3(0.5,0.5,0), u_count, u_gridTexLength, u_cellSize, 2)\n    );\n}\n\nvoid main() {\n    int id = int(v_id);\n    int pixel = 2 * (id / 2);\n    int row = pixel / u_particleTexLength;\n    vec2 uv = (vec2(pixel - row * u_particleTexLength, row) + 0.5) / float(u_particleTexLength);\n    vec4 pos = texture2D(u_particles, uv);\n    vec2 velUV = uv + vec2(1.0 / float(u_particleTexLength), 0.0);\n    vec4 vel = texture2D(u_particles, velUV);\n    vec3 current = velocityAt(u_gA, pos.xyz);\n\n    // Each marker represents a volume of fluid. Clip its center half a\n    // particle spacing inside every wall, away from the zero-flux face.\n    vec3 inset = min(vec3(vel.w), 0.5 * (u_max - u_min));\n    vec3 lo = u_min + inset;\n    vec3 hi = u_max - inset;\n\n    if (id == pixel && u_t == 0.0) {\n        val = pos;\n    } else if (id == pixel && u_midpoint) {\n        // Follow the projected velocity field with a midpoint (RK2) step.\n        vec3 mid = clamp(pos.xyz + 0.5 * u_t * current, lo, hi);\n        val = vec4(clamp(pos.xyz + u_t * velocityAt(u_gA, mid), lo, hi), pos.w);\n    } else {\n        // The FLIP increment is sampled at the original particle position.\n        vec3 flip = vel.xyz + (current - velocityAt(u_gOld, pos.xyz));\n        vec3 next = (1.0 - u_smooth) * flip + u_smooth * current;\n        if (id == pixel) {\n            val = vec4(clamp(pos.xyz + u_t * next, lo, hi), pos.w);\n        } else {\n            uv = velUV;\n            val = vec4(next, vel.w);\n        }\n    }\n    gl_Position = vec4(uv * 2.0 - 1.0, 0.0, 1.0);\n    gl_PointSize = 1.0;\n}\n"
 
 /***/ }),
 /* 31 */
