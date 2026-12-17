@@ -97,7 +97,11 @@ The wall face has zero normal grid velocity. A point placed exactly on that face
 
 ## Performance
 
-For the default grid, each IPP iteration takes four draws. Two evaluate the search direction and pressure updates and two reduce the dot products. This preserves the selected iteration count. The two particle textures each use the smallest even square that fits all position/velocity pairs.
+On page load the demo tests the opening frames at several grid and particle densities, starting at 100,000. It searches up or down between 5,000 and 1,000,000 for the highest setting that averages at least **30 FPS**. If even the lowest setting is too slow, the demo uses that setting. Each trial warms up once and times up to eight simulation and rendering frames. A one-pixel readback at each end of the sample includes GPU work in the timing.
+
+The simulation starts fresh at the selected density and keeps it fixed. Later splashes can run below 30 FPS. To override the result, change **Fluid → density** and click **Controls → restart**. Reload the page to calibrate again.
+
+At a density of 100,000, each IPP iteration takes four draws. Two evaluate the search direction and pressure updates and two reduce the dot products. This preserves the selected iteration count. The two particle textures each use the smallest even square that fits all position/velocity pairs.
 
 The following measurements are historical and predate the solver corrections.
 
@@ -119,6 +123,8 @@ The following measurements are historical and predate the solver corrections.
 3. `npm install` in the project root directory.
 4. `npm run build` and open `demo/index.html` OR `npm start` and navigate to `localhost:3000/demo`
 
-## WebGL regression tests
+## Regression tests
 
-Run `npm run test:server` and open [the test page](http://127.0.0.1:8738/test/) in a browser with WebGL2 and floating-point render targets. The tests run the production shaders on a small non-cubic grid. They always exercise the fallback and also run the 32-bit blending path when supported. They check trilinear scatter, occupied cells, particle interpolation, wall flux, pressure residual and final fluid divergence in all three solver modes. They also check both advection paths, the preservation of uniform motion at four alignments, and whether an isolated droplet can leave the ceiling under gravity. A larger grid checks multi-level reduction and the pressure stencil at all eight corners against an independent CPU solve. Readbacks are confined to the tests and debug views.
+Run `node test/calibration.js` to check the startup search and timing without a GPU.
+
+Run `npm run test:server` and open [the test page](http://127.0.0.1:8738/test/) in a browser with WebGL2 and floating-point render targets. The tests run the production shaders on a small non-cubic grid. They always exercise the fallback and also run the 32-bit blending path when supported. They check trilinear scatter, occupied cells, particle interpolation, wall flux, pressure residual and final fluid divergence in all three solver modes. They also check both advection paths, the preservation of uniform motion at four alignments, and whether an isolated droplet can leave the ceiling under gravity. A larger grid checks multi-level reduction and the pressure stencil at all eight corners against an independent CPU solve. During normal playback, only the debug views read pixels back to the CPU.

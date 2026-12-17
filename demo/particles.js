@@ -28,56 +28,56 @@ function Particle(i, buffer) {
 
 export function _ParticleBuffer(gl) {
 
-  const {setupFramebufferTexture} = require('./util')(gl)
+  const {createResources} = require('./util')(gl)
 
-  return function ParticleBuffer() {
-    var particles = []
+  return function ParticleBuffer(resources = createResources()) {
+    let count = 0
+    let data = new Float32Array(0)
 
-    var particleBuffer
-    
-    particleBuffer = {
+    // Two adjacent RGBA texels per marker. Even rows keep each pair together.
+    function textureSize(n) {
+      return 2 * Math.max(1, Math.ceil(Math.sqrt(n / 2)))
+    }
+
+    function reserve(n) {
+      if (n * ATTRIB_COUNT <= data.length) return
+      const size = textureSize(n)
+      const buffer = new Float32Array(4 * size * size)
+      buffer.set(data)
+      data = buffer
+    }
+
+    const particleBuffer = {
       addRegion: region => {
+        // Box probes can have over a million particles. Write directly into
+        // the upload array instead of holding a second JS array of doubles.
+        const n = region.particleCount
+        if (n) reserve(count + n)
         region.particleIterator((x, y, z, halfSpacing = 0) => {
-          particles.push(x)
-          particles.push(y)
-          particles.push(z)
-          particles.push(Math.random()) // filler
-          particles.push(0)
-          particles.push(0)
-          particles.push(0)
-          particles.push(halfSpacing) // wall clearance for the particle center
+          if (count * ATTRIB_COUNT === data.length) reserve(2 * count + 1)
+          const i = ATTRIB_COUNT * count++
+          data[i] = x
+          data[i + 1] = y
+          data[i + 2] = z
+          data[i + 3] = Math.random()
+          data[i + 7] = halfSpacing
         })
       },
 
       create: () => {
-        // Two adjacent RGBA texels per particle. Keep rows even so
-        // position and velocity always share a row.
-        const size = 2 * Math.max(1, Math.ceil(Math.sqrt(particleBuffer.length / 2)))
+        const size = textureSize(count)
+        reserve(1)
         particleBuffer.textureLength = size
-        particleBuffer.buffer = new Float32Array(4 * size * size)
-        particleBuffer.buffer.set(particles)
+        particleBuffer.buffer = data.subarray(0, 4 * size * size)
         const ids = new Float32Array(particleBuffer.length)
         for (let i = 0; i < ids.length; ++i) ids[i] = i
 
-        particleBuffer.A = {
-          tex: gl.createTexture(),
-          fbo: gl.createFramebuffer()
-        }
-
-        particleBuffer.B = {
-          tex: gl.createTexture(),
-          fbo: gl.createFramebuffer()
-        }
-
-        setupFramebufferTexture(particleBuffer.A.tex, particleBuffer.A.fbo, particleBuffer.textureLength, particleBuffer.textureLength, particleBuffer.buffer)
-        setupFramebufferTexture(particleBuffer.B.tex, particleBuffer.B.fbo, particleBuffer.textureLength, particleBuffer.textureLength, particleBuffer.buffer)
-
-        particleBuffer.ids = gl.createBuffer()
+        particleBuffer.A = resources.target(size, size, particleBuffer.buffer)
+        particleBuffer.B = resources.target(size, size, particleBuffer.buffer)
+        particleBuffer.ids = resources.buffer()
         gl.bindBuffer(gl.ARRAY_BUFFER, particleBuffer.ids)
         gl.bufferData(gl.ARRAY_BUFFER, ids, gl.STATIC_DRAW)
         gl.bindBuffer(gl.ARRAY_BUFFER, null)
-
-        console.log(`Created ${particles.length / ATTRIB_COUNT} particles`)
       },
 
       particle: i => {
@@ -85,7 +85,7 @@ export function _ParticleBuffer(gl) {
       },
 
       get length() {
-        return particles.length / ATTRIB_COUNT
+        return count
       },
 
       swap() {
@@ -111,6 +111,19 @@ export class BoxRegion extends ParticleRegion {
   constructor(density, bound) {
     super(density)
     this.bound = bound
+  }
+
+  get particleCount() {
+    if (!(this.density > 0 && Number.isFinite(this.density))) throw new RangeError('Invalid density')
+    // Match the iterator even if repeated addition lands just shy of max.
+    const step = 1 / Math.cbrt(this.density)
+    const b = this.bound
+    function samples(lo, hi) {
+      let n = 0
+      for (let v = lo; v < hi; v += step) ++n
+      return n
+    }
+    return samples(b.minX, b.maxX) * samples(b.minY, b.maxY) * samples(b.minZ, b.maxZ)
   }
 
   particleIterator(cb) {

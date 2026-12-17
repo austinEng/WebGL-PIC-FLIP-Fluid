@@ -3,7 +3,7 @@
 export default function (gl, {allowFloatBlend = true} = {}) {
     // Rendering into RGBA32F does not imply support for additive blending.
     const floatBlend = allowFloatBlend && !!gl.getExtension('EXT_float_blend')
-    const {getShader, addShaders, setupFramebufferTexture} = require('./util')(gl)
+    const {getShader, addShaders, createResources} = require('./util')(gl)
 
     var quad_vbo = (function(){
         var buffer = gl.createBuffer()
@@ -17,16 +17,10 @@ export default function (gl, {allowFloatBlend = true} = {}) {
         return buffer
     })()
 
-    function Sim (grid, particles, solverSteps) {
-
-        function scratchTarget(width, height = width, halfFloat = false) {
-            const target = {tex: gl.createTexture(), fbo: gl.createFramebuffer()}
-            setupFramebufferTexture(target.tex, target.fbo, width, height, null, halfFloat)
-            return target
-        }
+    function Sim (grid, particles, solverSteps, resources = createResources()) {
 
         var projectToGrid = (function() {
-            var prog = gl.createProgram()
+            var prog = resources.program()
 
             var vs = getShader(require('./shaders/project-vert.glsl'), gl.VERTEX_SHADER);
             var fs = getShader(require('./shaders/project-frag.glsl'), gl.FRAGMENT_SHADER);
@@ -41,7 +35,7 @@ export default function (gl, {allowFloatBlend = true} = {}) {
             var u_particleTexLength = gl.getUniformLocation(prog, "u_particleTexLength")
 
 
-            var progAvg = gl.createProgram()
+            var progAvg = resources.program()
             
             var vsAvg = getShader(require('./shaders/quad-vert.glsl'), gl.VERTEX_SHADER);
             var fsAvg = getShader(require('./shaders/project-avg-frag.glsl'), gl.FRAGMENT_SHADER);
@@ -56,7 +50,7 @@ export default function (gl, {allowFloatBlend = true} = {}) {
             const columns = Math.min(nz, Math.ceil(Math.sqrt(ny * nz / nx)))
             const width = nx * columns
             const height = ny * Math.ceil(nz / columns)
-            const targets = sums.map(() => scratchTarget(width, height, !floatBlend))
+            const targets = sums.map(() => resources.target(width, height, null, !floatBlend))
             for (const program of [prog, progAvg]) {
                 gl.useProgram(program)
                 gl.uniform3i(gl.getUniformLocation(program, 'u_count'), nx, ny, nz)
@@ -110,7 +104,7 @@ export default function (gl, {allowFloatBlend = true} = {}) {
         })()
 
         var copyGrid = (function() {
-            var prog = gl.createProgram()
+            var prog = resources.program()
 
             var vs = getShader(require('./shaders/quad-vert.glsl'), gl.VERTEX_SHADER);
             var fs = getShader(require('./shaders/copy-frag.glsl'), gl.FRAGMENT_SHADER);
@@ -140,7 +134,7 @@ export default function (gl, {allowFloatBlend = true} = {}) {
         })()
 
         var gravityUpdate = (function() {
-            var prog = gl.createProgram()
+            var prog = resources.program()
 
             var vs = getShader(require('./shaders/quad-vert.glsl'), gl.VERTEX_SHADER);
             var fs = getShader(require('./shaders/gravity-frag.glsl'), gl.FRAGMENT_SHADER);
@@ -186,7 +180,7 @@ export default function (gl, {allowFloatBlend = true} = {}) {
         })()
 
         var markCells = (function() {
-            var prog = gl.createProgram()
+            var prog = resources.program()
             
             var vs = getShader(require('./shaders/mark-vert.glsl'), gl.VERTEX_SHADER);
             var fs = getShader(require('./shaders/mark-frag.glsl'), gl.FRAGMENT_SHADER);
@@ -228,7 +222,7 @@ export default function (gl, {allowFloatBlend = true} = {}) {
         })()
 
         var enforceBoundary = (function() {
-            var prog = gl.createProgram()
+            var prog = resources.program()
 
             var vs = getShader(require('./shaders/quad-vert.glsl'), gl.VERTEX_SHADER);
             var fs = getShader(require('./shaders/boundary-frag.glsl'), gl.FRAGMENT_SHADER);
@@ -276,7 +270,7 @@ export default function (gl, {allowFloatBlend = true} = {}) {
             // attribute location before linking so it can stay bound.
             const position = 0
             function iterationProgram(fragment, vertex = require('./shaders/quad-vert.glsl')) {
-                const prog = gl.createProgram()
+                const prog = resources.program()
                 gl.bindAttribLocation(prog, position, 'v_pos')
                 addShaders(prog, [
                     getShader(vertex, gl.VERTEX_SHADER),
@@ -296,9 +290,9 @@ export default function (gl, {allowFloatBlend = true} = {}) {
                 finalSize = Math.ceil(finalSize / tileSize)
                 levels.push(finalSize)
             } while (finalSize > tileSize)
-            const partials = levels.slice(0, -1).map(n => scratchTarget(n))
-            const sigma = [scratchTarget(finalSize), scratchTarget(finalSize)]
-            const sAs = scratchTarget(finalSize)
+            const partials = levels.slice(0, -1).map(n => resources.target(n))
+            const sigma = [resources.target(finalSize), resources.target(finalSize)]
+            const sAs = resources.target(finalSize)
 
             // Product selectors in pressure-reduce-frag.glsl (0 sums existing partials).
             const dotRR = 1, dotRZ = 2, dotSAs = 3
@@ -323,7 +317,7 @@ export default function (gl, {allowFloatBlend = true} = {}) {
             })()
 
             var buildA = (function() {
-                var prog = gl.createProgram()
+                var prog = resources.program()
 
                 var vs = getShader(require('./shaders/quad-vert.glsl'), gl.VERTEX_SHADER);
                 var fs = getShader(require('./shaders/pressure-buildA-frag.glsl'), gl.FRAGMENT_SHADER);
@@ -361,7 +355,7 @@ export default function (gl, {allowFloatBlend = true} = {}) {
             })()
 
             var setupb = (function() {
-                var prog = gl.createProgram()
+                var prog = resources.program()
 
                 var vs = getShader(require('./shaders/quad-vert.glsl'), gl.VERTEX_SHADER);
                 var fs = getShader(require('./shaders/pressure-setupb-frag.glsl'), gl.FRAGMENT_SHADER);
@@ -412,7 +406,7 @@ export default function (gl, {allowFloatBlend = true} = {}) {
             // Red-black IC(0) has no same-color dependencies for this stencil.
             // Compute all inverse pivots once, then use two passes per application.
             var buildIC = (function() {
-                var prog = gl.createProgram()
+                var prog = resources.program()
                 var vs = getShader(require('./shaders/quad-vert.glsl'), gl.VERTEX_SHADER)
                 var fs = getShader(require('./shaders/pressure-precondition-frag.glsl'), gl.FRAGMENT_SHADER)
                 addShaders(prog, [vs, fs])
@@ -500,7 +494,7 @@ export default function (gl, {allowFloatBlend = true} = {}) {
             const updateSearch = makeUpdate(require('./shaders/pressure-As-frag.glsl'))
 
             var velocityUpdate = (function() {
-                var prog = gl.createProgram()
+                var prog = resources.program()
                 var vs = getShader(require('./shaders/quad-vert.glsl'), gl.VERTEX_SHADER)
                 var fs = getShader(require('./shaders/pressure-velocityUpdate-frag.glsl'), gl.FRAGMENT_SHADER)
                 addShaders(prog, [vs, fs])
@@ -592,7 +586,7 @@ export default function (gl, {allowFloatBlend = true} = {}) {
 
         var extrapolateVelocity = (function() {
             
-            var prog = gl.createProgram();
+            var prog = resources.program();
             var vs = getShader(require('./shaders/quad-vert.glsl'), gl.VERTEX_SHADER);
             var fs = getShader(require('./shaders/extrapolate-frag.glsl'), gl.FRAGMENT_SHADER);
             addShaders(prog, [vs, fs])
@@ -637,7 +631,7 @@ export default function (gl, {allowFloatBlend = true} = {}) {
         })()
 
         var updateParticles = (function() {
-            var prog = gl.createProgram()
+            var prog = resources.program()
 
             var vs = getShader(require('./shaders/updateVel-vert.glsl'), gl.VERTEX_SHADER);
             var fs = getShader(require('./shaders/updateVel-frag.glsl'), gl.FRAGMENT_SHADER);
@@ -660,7 +654,7 @@ export default function (gl, {allowFloatBlend = true} = {}) {
             var v_id = gl.getAttribLocation(prog, "v_id")
 
             var pointCount = 2*particles.length
-            var pointBuffer = gl.createBuffer()
+            var pointBuffer = resources.buffer()
             gl.bindBuffer(gl.ARRAY_BUFFER, pointBuffer)
             var data = new Float32Array(pointCount)
             for (var i = 0; i < pointCount; ++i) { data[i] = i }
