@@ -44,7 +44,7 @@ The following will be an abbreviated breakdown of how all of the steps in the fl
 
 The MAC grid stores velocity components on staggered faces. For each component, the shader locates the particle on that face lattice and transfers velocity to the eight surrounding samples. The weight is the product of three linear factors, each equal to `max(1 - abs(distance), 0)` in cell widths. Both transfer directions clamp to the same face bounds and use the same trilinear weights.
 
-The 24 scatter draws cover three components and eight offsets. Additive blending accumulates `(weight × velocity, weight)` in the red and green channels. A fullscreen pass divides each weighted sum by its weight sum and packs the three components into one texture.
+The 24 scatter draws cover three components and eight offsets. Additive blending accumulates `(weight × velocity, weight)` in the red and green channels. A fullscreen pass divides each weighted sum by its weight sum and packs the three components into one texture. On devices without `EXT_float_blend`, only these local sums use half precision. Particle state, grid velocities and the pressure solver stay in 32-bit floating point.
 
 ### Mark-Cells
 
@@ -79,17 +79,17 @@ PCG starts with `s = z`. Subsequent iterations preserve the previous direction u
 
 __Dot Products__
 
-The solver computes `rᵀz` once before the loop. Each iteration computes `sᵀAs` and the next `rᵀz` by additive blending. Two rows of a small texture alternate between the old and new values so the next iteration can reuse the result.
+The solver computes `rᵀz` once before the loop. Each iteration computes `sᵀAs` and the next `rᵀz`. Devices with `EXT_float_blend` accumulate the products directly by additive blending. Otherwise, a fragment shader sums 8×8 tiles, repeating on progressively smaller textures until one value remains. This avoids overflowing a half-precision accumulator or losing small residuals. Two rows of a small texture alternate between the old and new values so the next iteration can reuse the result.
 
 ### Velocity Extrapolation
 
-The pressure projection fixes normal velocities at stationary walls and updates faces touching fluid, including fluid-air interfaces. The default extrapolation fills one layer of air-air faces using the four transverse neighbors of each face. **Midpoint flow** instead averages valid neighbors in all six directions, extending the projected field four layers to support sampling along a trajectory. Each component tracks its own validity in the grid texture's alpha channel. Both paths preserve the projected fluxes of fluid cells.
+The pressure projection fixes normal velocities at stationary walls and updates faces touching fluid, including fluid-air interfaces. **Midpoint flow** is enabled by default. It averages valid neighbors in all six directions, extending the projected field four layers to support sampling along a trajectory. Disabling it fills one layer of air-air faces using the four transverse neighbors of each face. Each component tracks its own validity in the grid texture's alpha channel. Both paths preserve the projected fluxes of fluid cells.
 
 ### Grid-To-Particle
 
-The shader blends the projected grid velocity (PIC) with the previous particle velocity plus the change in grid velocity (FLIP). Both samples for FLIP use the original particle position. The default step advances the position with this blended velocity.
+The shader blends the projected grid velocity (PIC) with the previous particle velocity plus the change in grid velocity (FLIP). Both samples for FLIP use the original particle position. With **Midpoint flow** disabled, an Euler step advances the position with this blended velocity.
 
-To try the alternative, enable **Fluid → Midpoint flow** and use **Controls → restart** for a fresh run. This mode estimates the halfway position using the projected grid velocity, then samples the projected field there to advance the particle for the full step. It keeps the same PIC/FLIP velocity update. The grid is held fixed during this midpoint calculation. Neither mode guarantees monotonic particle energy.
+The default midpoint step estimates the halfway position using the projected grid velocity, then samples the projected field there to advance the particle for the full step. It keeps the same PIC/FLIP velocity update. The grid is held fixed during this midpoint calculation. Neither mode guarantees monotonic particle energy. To compare modes, toggle **Fluid → Midpoint flow** and use **Controls → restart** for a fresh run.
 
 ## Performance
 
@@ -115,4 +115,4 @@ The following measurements are historical and predate the solver corrections.
 
 ## WebGL regression tests
 
-Run `npm run test:server` and open [the test page](http://127.0.0.1:8738/test/) in a browser with WebGL2 and floating-point render targets. The tests run the production shaders on a small non-cubic grid. They check trilinear scatter, occupied cells, particle interpolation, wall flux, pressure residual and final fluid divergence in all three solver modes. They also check both advection paths and the preservation of uniform motion at four alignments. Readbacks are confined to the tests and debug views.
+Run `npm run test:server` and open [the test page](http://127.0.0.1:8738/test/) in a browser with WebGL2 and floating-point render targets. The tests run the production shaders on a small non-cubic grid. They always exercise the fallback and also run the 32-bit blending path when supported. They check trilinear scatter, occupied cells, particle interpolation, wall flux, pressure residual and final fluid divergence in all three solver modes. They also check both advection paths and the preservation of uniform motion at four alignments. Readbacks are confined to the tests and debug views.

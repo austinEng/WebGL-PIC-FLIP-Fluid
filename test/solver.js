@@ -115,12 +115,11 @@ function checkIterations(grid, types, rhs, pressure, ipp) {
   rows.forEach((k, i) => near(pressure[k], p[i], 'Two-step pressure at row ' + i))
 }
 
-function run() {
-  check(gl && gl.getExtension('EXT_color_buffer_float'), 'WebGL2 float render targets required')
-  gl.webgl2 = true
+function run(allowFloatBlend) {
+  log(allowFloatBlend ? 'Float blending' : 'Half-float scatter and 32-bit pressure reduction')
   const {MACGrid} = MAC(gl)
   const Particles = _ParticleBuffer(gl)
-  const {Sim} = Simulation(gl)
+  const {Sim} = Simulation(gl, {allowFloatBlend})
   const grid = new MACGrid(new Bound({
     minX: 0, minY: 0, minZ: 0, maxX: 7.8, maxY: 8.2, maxZ: 9.4
   }), 1)
@@ -163,13 +162,13 @@ function run() {
   for (const mode of modes) {
     if (mode.ipp || !mode.precondition) {
       resetParticles()
-      twoSteps.step(0, Object.assign({smooth: 100}, mode))
+      twoSteps.step(0, Object.assign({smooth: 100, midpoint: false}, mode))
       checkIterations(grid, read(grid.T, grid.textureLength), read(grid.div, grid.textureLength),
                       read(grid.PCG1, grid.textureLength), mode.ipp)
     }
     resetParticles()
     // A zero timestep isolates the transfers and projection from gravity/advection.
-    sim.step(0, Object.assign({smooth: 100}, mode))
+    sim.step(0, Object.assign({smooth: 100, midpoint: false}, mode))
     const types = read(grid.T, grid.textureLength)
     const field = read(grid.A, grid.textureLength)
     const old = read(grid.old, grid.textureLength)
@@ -191,7 +190,10 @@ function run() {
       near(types[k], Number(occupied.has(k)), 'Cell occupancy ' + cell)
       for (let a = 0; a < 3; ++a) {
         if (cell[a] === 0 || cell[a] === grid.count[a] - 1) near(field[k + a], 0, 'Wall flux')
-        near(old[k + a], deposited(grid, points, cell, a), 'Scatter at ' + cell + ' axis ' + a)
+        // Only the fallback's local scatter sums are rounded to half precision.
+        const expected = deposited(grid, points, cell, a)
+        const tolerance = allowFloatBlend ? 1e-5 : 0.003 * Math.max(1, Math.abs(expected))
+        near(old[k + a], expected, 'Scatter at ' + cell + ' axis ' + a, tolerance)
       }
       if (types[k] !== 1) {
         near(pressure[k], 0, 'Pressure outside fluid')
@@ -221,7 +223,9 @@ function run() {
   const axes = [0, 1, 2]
   for (const midpoint of [false, true]) {
     resetParticles()
-    sim.step(dt, {smooth: 5, precondition: true, ipp: true, midpoint})
+    const settings = {smooth: 5, precondition: true, ipp: true}
+    if (!midpoint) settings.midpoint = false // Omitting the option must enable RK2.
+    sim.step(dt, settings)
     const field = read(grid.A, grid.textureLength)
     const old = read(grid.old, grid.textureLength)
     const next = read(particles.A, size)
@@ -258,13 +262,16 @@ function run() {
       }
     }
     particles.buffer.set(initial)
-    log((midpoint ? 'Midpoint' : 'Default') + ' advection and uniform translation passed.')
+    log((midpoint ? 'Midpoint (default)' : 'Euler') + ' advection and uniform translation passed.')
   }
 }
 
 try {
   results.textContent = 'WebGL2'
-  run()
+  check(gl && gl.getExtension('EXT_color_buffer_float'), 'WebGL2 float render targets required')
+  gl.webgl2 = true
+  if (gl.getExtension('EXT_float_blend')) run(true)
+  run(false)
   log('All checks passed.')
 } catch (error) {
   log('FAILED — ' + error.message)
