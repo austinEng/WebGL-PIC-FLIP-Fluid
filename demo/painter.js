@@ -29,7 +29,7 @@ function Painters(gl) {
           drawParticleValues: false,
           setBuffer: function(_particles) {
             particles = _particles
-            readBuffer = new Float32Array(4*particles.textureLength*particles.textureLength)
+            readBuffer = null
           }
         }
 
@@ -57,6 +57,7 @@ function Painters(gl) {
           gl.disableVertexAttribArray(v_id)
 
           if (painter.drawParticleValues) {
+            if (!readBuffer) readBuffer = new Float32Array(4 * particles.textureLength * particles.textureLength)
 
             gl.bindFramebuffer(gl.FRAMEBUFFER, particles.A.fbo)
             gl.readPixels(0, 0, particles.textureLength, particles.textureLength, gl.RGBA, gl.FLOAT, readBuffer)

@@ -641,10 +641,12 @@
 	
 	exports.default = function (gl) {
 	  var _require = __webpack_require__(4)(gl),
-	      setupFramebufferTexture = _require.setupFramebufferTexture;
+	      createResources = _require.createResources;
 	
 	  var MACGrid = function () {
 	    function MACGrid(bound, cellSize) {
+	      var resources = arguments.length > 2 && arguments[2] !== undefined ? arguments[2] : createResources();
+	
 	      _classCallCheck(this, MACGrid);
 	
 	      this.cellSize = cellSize;
@@ -659,67 +661,16 @@
 	      // avoids a 4x jump in pressure-pass work at power-of-two thresholds.
 	      this.textureLength = Math.ceil(Math.sqrt(minPixels));
 	
-	      this.A = {
-	        tex: gl.createTexture(),
-	        fbo: gl.createFramebuffer()
-	      };
-	
-	      this.B = {
-	        tex: gl.createTexture(),
-	        fbo: gl.createFramebuffer()
-	      };
-	
-	      this.old = {
-	        tex: gl.createTexture(),
-	        fbo: gl.createFramebuffer()
-	      };
-	
-	      this.T = {
-	        tex: gl.createTexture(),
-	        fbo: gl.createFramebuffer()
-	      };
-	
-	      this.P = {
-	        tex: gl.createTexture(),
-	        fbo: gl.createFramebuffer()
-	      };
-	
-	      this.div = {
-	        tex: gl.createTexture(),
-	        fbo: gl.createFramebuffer()
-	      };
-	
-	      this.MIC1 = {
-	        tex: gl.createTexture(),
-	        fbo: gl.createFramebuffer()
-	      };
-	
-	      this.PCG1 = {
-	        tex: gl.createTexture(),
-	        fbo: gl.createFramebuffer()
-	      };
-	
-	      this.PCG2 = {
-	        tex: gl.createTexture(),
-	        fbo: gl.createFramebuffer()
-	      };
-	
-	      this.Type = {
-	        tex: this.B.tex,
-	        fbo: this.B.fbo
-	      };
-	
-	      setupFramebufferTexture(this.A.tex, this.A.fbo, this.textureLength, this.textureLength, null);
-	      setupFramebufferTexture(this.B.tex, this.B.fbo, this.textureLength, this.textureLength, null);
-	      setupFramebufferTexture(this.old.tex, this.old.fbo, this.textureLength, this.textureLength, null);
-	      setupFramebufferTexture(this.T.tex, this.T.fbo, this.textureLength, this.textureLength, null);
-	      setupFramebufferTexture(this.P.tex, this.P.fbo, this.textureLength, this.textureLength, null);
-	      setupFramebufferTexture(this.div.tex, this.div.fbo, this.textureLength, this.textureLength, null);
-	      setupFramebufferTexture(this.MIC1.tex, this.MIC1.fbo, this.textureLength, this.textureLength, null);
-	      setupFramebufferTexture(this.PCG1.tex, this.PCG1.fbo, this.textureLength, this.textureLength, null);
-	      setupFramebufferTexture(this.PCG2.tex, this.PCG2.fbo, this.textureLength, this.textureLength, null);
-	
-	      console.log(this);
+	      this.A = resources.target(this.textureLength);
+	      this.B = resources.target(this.textureLength);
+	      this.old = resources.target(this.textureLength);
+	      this.T = resources.target(this.textureLength);
+	      this.P = resources.target(this.textureLength);
+	      this.div = resources.target(this.textureLength);
+	      this.MIC1 = resources.target(this.textureLength);
+	      this.PCG1 = resources.target(this.textureLength);
+	      this.PCG2 = resources.target(this.textureLength);
+	      this.Type = this.B;
 	    }
 	
 	    _createClass(MACGrid, [{
@@ -767,6 +718,8 @@
 	  function addShaders(program, shaders) {
 	    for (var i = 0; i < shaders.length; ++i) {
 	      gl.attachShader(program, shaders[i]);
+	      // The program owns its shaders until it is deleted.
+	      gl.deleteShader(shaders[i]);
 	    }
 	
 	    gl.linkProgram(program);
@@ -797,12 +750,125 @@
 	    gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
 	    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
 	    if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) {
+	      if (gl.getError() === gl.OUT_OF_MEMORY) throw new RangeError('Insufficient GPU memory');
 	      throw new Error('Incomplete simulation framebuffer (' + width + ' × ' + height + ')');
 	    }
 	    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
 	  }
 	
+	  // A calibration probe owns a full set of simulation resources. Release
+	  // them deterministically before allocating the next resolution.
+	  function createResources() {
+	    var limit = gl.getParameter(gl.MAX_TEXTURE_SIZE);
+	    var targets = [];
+	    var buffers = [];
+	    var programs = [];
+	    return {
+	      target: function target(width) {
+	        var height = arguments.length > 1 && arguments[1] !== undefined ? arguments[1] : width;
+	        var data = arguments.length > 2 && arguments[2] !== undefined ? arguments[2] : null;
+	        var halfFloat = arguments.length > 3 && arguments[3] !== undefined ? arguments[3] : false;
+	
+	        if (width > limit || height > limit) throw new RangeError('Texture exceeds WebGL size limit');
+	        var target = { tex: gl.createTexture(), fbo: gl.createFramebuffer() };
+	        targets.push(target);
+	        setupFramebufferTexture(target.tex, target.fbo, width, height, data, halfFloat);
+	        return target;
+	      },
+	      buffer: function buffer() {
+	        var buffer = gl.createBuffer();
+	        buffers.push(buffer);
+	        return buffer;
+	      },
+	      program: function program() {
+	        var program = gl.createProgram();
+	        programs.push(program);
+	        return program;
+	      },
+	      dispose: function dispose() {
+	        var _iteratorNormalCompletion = true;
+	        var _didIteratorError = false;
+	        var _iteratorError = undefined;
+	
+	        try {
+	          for (var _iterator = targets[Symbol.iterator](), _step; !(_iteratorNormalCompletion = (_step = _iterator.next()).done); _iteratorNormalCompletion = true) {
+	            var _step$value = _step.value,
+	                tex = _step$value.tex,
+	                fbo = _step$value.fbo;
+	
+	            gl.deleteFramebuffer(fbo);
+	            gl.deleteTexture(tex);
+	          }
+	        } catch (err) {
+	          _didIteratorError = true;
+	          _iteratorError = err;
+	        } finally {
+	          try {
+	            if (!_iteratorNormalCompletion && _iterator.return) {
+	              _iterator.return();
+	            }
+	          } finally {
+	            if (_didIteratorError) {
+	              throw _iteratorError;
+	            }
+	          }
+	        }
+	
+	        var _iteratorNormalCompletion2 = true;
+	        var _didIteratorError2 = false;
+	        var _iteratorError2 = undefined;
+	
+	        try {
+	          for (var _iterator2 = buffers[Symbol.iterator](), _step2; !(_iteratorNormalCompletion2 = (_step2 = _iterator2.next()).done); _iteratorNormalCompletion2 = true) {
+	            var buffer = _step2.value;
+	            gl.deleteBuffer(buffer);
+	          }
+	        } catch (err) {
+	          _didIteratorError2 = true;
+	          _iteratorError2 = err;
+	        } finally {
+	          try {
+	            if (!_iteratorNormalCompletion2 && _iterator2.return) {
+	              _iterator2.return();
+	            }
+	          } finally {
+	            if (_didIteratorError2) {
+	              throw _iteratorError2;
+	            }
+	          }
+	        }
+	
+	        var _iteratorNormalCompletion3 = true;
+	        var _didIteratorError3 = false;
+	        var _iteratorError3 = undefined;
+	
+	        try {
+	          for (var _iterator3 = programs[Symbol.iterator](), _step3; !(_iteratorNormalCompletion3 = (_step3 = _iterator3.next()).done); _iteratorNormalCompletion3 = true) {
+	            var program = _step3.value;
+	            gl.deleteProgram(program);
+	          }
+	        } catch (err) {
+	          _didIteratorError3 = true;
+	          _iteratorError3 = err;
+	        } finally {
+	          try {
+	            if (!_iteratorNormalCompletion3 && _iterator3.return) {
+	              _iterator3.return();
+	            }
+	          } finally {
+	            if (_didIteratorError3) {
+	              throw _iteratorError3;
+	            }
+	          }
+	        }
+	
+	        targets.length = buffers.length = programs.length = 0;
+	      }
+	    };
+	  }
+	
 	  return {
+	    createResources: createResources,
 	    getShader: getShader,
 	    addShaders: addShaders,
 	    setupFramebufferTexture: setupFramebufferTexture
@@ -869,58 +935,60 @@
 	
 	function _ParticleBuffer(gl) {
 	  var _require = __webpack_require__(4)(gl),
-	      setupFramebufferTexture = _require.setupFramebufferTexture;
+	      createResources = _require.createResources;
 	
 	  return function ParticleBuffer() {
-	    var particles = [];
+	    var resources = arguments.length > 0 && arguments[0] !== undefined ? arguments[0] : createResources();
 	
-	    var particleBuffer;
+	    var count = 0;
+	    var data = new Float32Array(0);
 	
-	    particleBuffer = {
+	    // Two adjacent RGBA texels per marker. Even rows keep each pair together.
+	    function textureSize(n) {
+	      return 2 * Math.max(1, Math.ceil(Math.sqrt(n / 2)));
+	    }
+	
+	    function reserve(n) {
+	      if (n * ATTRIB_COUNT <= data.length) return;
+	      var size = textureSize(n);
+	      var buffer = new Float32Array(4 * size * size);
+	      buffer.set(data);
+	      data = buffer;
+	    }
+	
+	    var particleBuffer = {
 	      addRegion: function addRegion(region) {
+	        // Box probes can have over a million particles. Write directly into
+	        // the upload array instead of holding a second JS array of doubles.
+	        var n = region.particleCount;
+	        if (n) reserve(count + n);
 	        region.particleIterator(function (x, y, z) {
 	          var halfSpacing = arguments.length > 3 && arguments[3] !== undefined ? arguments[3] : 0;
 	
-	          particles.push(x);
-	          particles.push(y);
-	          particles.push(z);
-	          particles.push(Math.random()); // filler
-	          particles.push(0);
-	          particles.push(0);
-	          particles.push(0);
-	          particles.push(halfSpacing); // wall clearance for the particle center
+	          if (count * ATTRIB_COUNT === data.length) reserve(2 * count + 1);
+	          var i = ATTRIB_COUNT * count++;
+	          data[i] = x;
+	          data[i + 1] = y;
+	          data[i + 2] = z;
+	          data[i + 3] = Math.random();
+	          data[i + 7] = halfSpacing;
 	        });
 	      },
 	
 	      create: function create() {
-	        // Two adjacent RGBA texels per particle. Keep rows even so
-	        // position and velocity always share a row.
-	        var size = 2 * Math.max(1, Math.ceil(Math.sqrt(particleBuffer.length / 2)));
+	        var size = textureSize(count);
+	        reserve(1);
 	        particleBuffer.textureLength = size;
-	        particleBuffer.buffer = new Float32Array(4 * size * size);
-	        particleBuffer.buffer.set(particles);
+	        particleBuffer.buffer = data.subarray(0, 4 * size * size);
 	        var ids = new Float32Array(particleBuffer.length);
 	        for (var i = 0; i < ids.length; ++i) {
 	          ids[i] = i;
-	        }particleBuffer.A = {
-	          tex: gl.createTexture(),
-	          fbo: gl.createFramebuffer()
-	        };
-	
-	        particleBuffer.B = {
-	          tex: gl.createTexture(),
-	          fbo: gl.createFramebuffer()
-	        };
-	
-	        setupFramebufferTexture(particleBuffer.A.tex, particleBuffer.A.fbo, particleBuffer.textureLength, particleBuffer.textureLength, particleBuffer.buffer);
-	        setupFramebufferTexture(particleBuffer.B.tex, particleBuffer.B.fbo, particleBuffer.textureLength, particleBuffer.textureLength, particleBuffer.buffer);
-	
-	        particleBuffer.ids = gl.createBuffer();
+	        }particleBuffer.A = resources.target(size, size, particleBuffer.buffer);
+	        particleBuffer.B = resources.target(size, size, particleBuffer.buffer);
+	        particleBuffer.ids = resources.buffer();
 	        gl.bindBuffer(gl.ARRAY_BUFFER, particleBuffer.ids);
 	        gl.bufferData(gl.ARRAY_BUFFER, ids, gl.STATIC_DRAW);
 	        gl.bindBuffer(gl.ARRAY_BUFFER, null);
-	
-	        console.log('Created ' + particles.length / ATTRIB_COUNT + ' particles');
 	      },
 	
 	      particle: function particle(i) {
@@ -928,7 +996,7 @@
 	      },
 	
 	      get length() {
-	        return particles.length / ATTRIB_COUNT;
+	        return count;
 	      },
 	
 	      swap: function swap() {
@@ -975,6 +1043,21 @@
 	        }
 	      }
 	    }
+	  }, {
+	    key: 'particleCount',
+	    get: function get() {
+	      if (!(this.density > 0 && Number.isFinite(this.density))) throw new RangeError('Invalid density');
+	      // Match the iterator even if repeated addition lands just shy of max.
+	      var step = 1 / Math.cbrt(this.density);
+	      var b = this.bound;
+	      function samples(lo, hi) {
+	        var n = 0;
+	        for (var v = lo; v < hi; v += step) {
+	          ++n;
+	        }return n;
+	      }
+	      return samples(b.minX, b.maxX) * samples(b.minY, b.maxY) * samples(b.minZ, b.maxZ);
+	    }
 	  }]);
 	
 	  return BoxRegion;
@@ -1003,7 +1086,7 @@
 	    var _require = __webpack_require__(4)(gl),
 	        getShader = _require.getShader,
 	        addShaders = _require.addShaders,
-	        setupFramebufferTexture = _require.setupFramebufferTexture;
+	        createResources = _require.createResources;
 	
 	    var quad_vbo = function () {
 	        var buffer = gl.createBuffer();
@@ -1013,18 +1096,11 @@
 	    }();
 	
 	    function Sim(grid, particles, solverSteps) {
+	        var resources = arguments.length > 3 && arguments[3] !== undefined ? arguments[3] : createResources();
 	
-	        function scratchTarget(width) {
-	            var height = arguments.length > 1 && arguments[1] !== undefined ? arguments[1] : width;
-	            var halfFloat = arguments.length > 2 && arguments[2] !== undefined ? arguments[2] : false;
-	
-	            var target = { tex: gl.createTexture(), fbo: gl.createFramebuffer() };
-	            setupFramebufferTexture(target.tex, target.fbo, width, height, null, halfFloat);
-	            return target;
-	        }
 	
 	        var projectToGrid = function () {
-	            var prog = gl.createProgram();
+	            var prog = resources.program();
 	
 	            var vs = getShader(__webpack_require__(7), gl.VERTEX_SHADER);
 	            var fs = getShader(__webpack_require__(8), gl.FRAGMENT_SHADER);
@@ -1038,7 +1114,7 @@
 	            var u_particles = gl.getUniformLocation(prog, "u_particles");
 	            var u_particleTexLength = gl.getUniformLocation(prog, "u_particleTexLength");
 	
-	            var progAvg = gl.createProgram();
+	            var progAvg = resources.program();
 	
 	            var vsAvg = getShader(__webpack_require__(9), gl.VERTEX_SHADER);
 	            var fsAvg = getShader(__webpack_require__(10), gl.FRAGMENT_SHADER);
@@ -1061,7 +1137,7 @@
 	            var width = nx * columns;
 	            var height = ny * Math.ceil(nz / columns);
 	            var targets = sums.map(function () {
-	                return scratchTarget(width, height, !floatBlend);
+	                return resources.target(width, height, null, !floatBlend);
 	            });
 	            var _arr = [prog, progAvg];
 	            for (var _i = 0; _i < _arr.length; _i++) {
@@ -1118,7 +1194,7 @@
 	        }();
 	
 	        var copyGrid = function () {
-	            var prog = gl.createProgram();
+	            var prog = resources.program();
 	
 	            var vs = getShader(__webpack_require__(9), gl.VERTEX_SHADER);
 	            var fs = getShader(__webpack_require__(11), gl.FRAGMENT_SHADER);
@@ -1148,7 +1224,7 @@
 	        }();
 	
 	        var gravityUpdate = function () {
-	            var prog = gl.createProgram();
+	            var prog = resources.program();
 	
 	            var vs = getShader(__webpack_require__(9), gl.VERTEX_SHADER);
 	            var fs = getShader(__webpack_require__(12), gl.FRAGMENT_SHADER);
@@ -1194,7 +1270,7 @@
 	        }();
 	
 	        var markCells = function () {
-	            var prog = gl.createProgram();
+	            var prog = resources.program();
 	
 	            var vs = getShader(__webpack_require__(13), gl.VERTEX_SHADER);
 	            var fs = getShader(__webpack_require__(14), gl.FRAGMENT_SHADER);
@@ -1236,7 +1312,7 @@
 	        }();
 	
 	        var enforceBoundary = function () {
-	            var prog = gl.createProgram();
+	            var prog = resources.program();
 	
 	            var vs = getShader(__webpack_require__(9), gl.VERTEX_SHADER);
 	            var fs = getShader(__webpack_require__(15), gl.FRAGMENT_SHADER);
@@ -1286,7 +1362,7 @@
 	            function iterationProgram(fragment) {
 	                var vertex = arguments.length > 1 && arguments[1] !== undefined ? arguments[1] : __webpack_require__(9);
 	
-	                var prog = gl.createProgram();
+	                var prog = resources.program();
 	                gl.bindAttribLocation(prog, position, 'v_pos');
 	                addShaders(prog, [getShader(vertex, gl.VERTEX_SHADER), getShader(fragment, gl.FRAGMENT_SHADER)]);
 	                gl.useProgram(prog);
@@ -1304,10 +1380,10 @@
 	                levels.push(finalSize);
 	            } while (finalSize > tileSize);
 	            var partials = levels.slice(0, -1).map(function (n) {
-	                return scratchTarget(n);
+	                return resources.target(n);
 	            });
-	            var sigma = [scratchTarget(finalSize), scratchTarget(finalSize)];
-	            var sAs = scratchTarget(finalSize);
+	            var sigma = [resources.target(finalSize), resources.target(finalSize)];
+	            var sAs = resources.target(finalSize);
 	
 	            // Product selectors in pressure-reduce-frag.glsl (0 sums existing partials).
 	            var dotRR = 1,
@@ -1334,7 +1410,7 @@
 	            }();
 	
 	            var buildA = function () {
-	                var prog = gl.createProgram();
+	                var prog = resources.program();
 	
 	                var vs = getShader(__webpack_require__(9), gl.VERTEX_SHADER);
 	                var fs = getShader(__webpack_require__(17), gl.FRAGMENT_SHADER);
@@ -1372,7 +1448,7 @@
 	            }();
 	
 	            var setupb = function () {
-	                var prog = gl.createProgram();
+	                var prog = resources.program();
 	
 	                var vs = getShader(__webpack_require__(9), gl.VERTEX_SHADER);
 	                var fs = getShader(__webpack_require__(18), gl.FRAGMENT_SHADER);
@@ -1421,7 +1497,7 @@
 	            // Red-black IC(0) has no same-color dependencies for this stencil.
 	            // Compute all inverse pivots once, then use two passes per application.
 	            var buildIC = function () {
-	                var prog = gl.createProgram();
+	                var prog = resources.program();
 	                var vs = getShader(__webpack_require__(9), gl.VERTEX_SHADER);
 	                var fs = getShader(__webpack_require__(19), gl.FRAGMENT_SHADER);
 	                addShaders(prog, [vs, fs]);
@@ -1515,7 +1591,7 @@
 	            var updateSearch = makeUpdate(__webpack_require__(24));
 	
 	            var velocityUpdate = function () {
-	                var prog = gl.createProgram();
+	                var prog = resources.program();
 	                var vs = getShader(__webpack_require__(9), gl.VERTEX_SHADER);
 	                var fs = getShader(__webpack_require__(25), gl.FRAGMENT_SHADER);
 	                addShaders(prog, [vs, fs]);
@@ -1607,7 +1683,7 @@
 	
 	        var extrapolateVelocity = function () {
 	
-	            var prog = gl.createProgram();
+	            var prog = resources.program();
 	            var vs = getShader(__webpack_require__(9), gl.VERTEX_SHADER);
 	            var fs = getShader(__webpack_require__(26), gl.FRAGMENT_SHADER);
 	            addShaders(prog, [vs, fs]);
@@ -1652,7 +1728,7 @@
 	        }();
 	
 	        var updateParticles = function () {
-	            var prog = gl.createProgram();
+	            var prog = resources.program();
 	
 	            var vs = getShader(__webpack_require__(27), gl.VERTEX_SHADER);
 	            var fs = getShader(__webpack_require__(28), gl.FRAGMENT_SHADER);
@@ -1675,7 +1751,7 @@
 	            var v_id = gl.getAttribLocation(prog, "v_id");
 	
 	            var pointCount = 2 * particles.length;
-	            var pointBuffer = gl.createBuffer();
+	            var pointBuffer = resources.buffer();
 	            gl.bindBuffer(gl.ARRAY_BUFFER, pointBuffer);
 	            var data = new Float32Array(pointCount);
 	            for (var i = 0; i < pointCount; ++i) {

@@ -1,6 +1,5 @@
 'use strict'
 
-// import _Compute from '../../lib'
 import {_ParticleBuffer, BoxRegion} from './particles'
 import _MAC from './grid'
 import Bound from './bound'
@@ -10,10 +9,14 @@ import Painters from './painter'
 import _Sim from './sim'
 import DAT from 'dat-gui'
 
+const {calibrate, measureFrames, initialDensity, targetFPS} = require('./calibration')
+const calibrationScreen = document.getElementById('calibration')
+const detail = document.getElementById('calibration-detail')
 const canvas = document.getElementById("canvas");
 
 const gl = canvas.getContext('webgl2') || canvas.getContext('webgl')
 function unsupported(message) {
+  calibrationScreen.style.display = 'none'
   canvas.style.display = 'none'
   const notice = document.createElement('p')
   notice.textContent = message
@@ -38,80 +41,92 @@ const ParticleBuffer = _ParticleBuffer(gl)
 
 const {MACGrid} = _MAC(gl)
 const {Sim} = _Sim(gl)
-
-
-var sim
-var renderer = Renderer(gl);
-var particlePainter = ParticlePainter(null)
-var gridPainter = GridPainter(null)
+const {createResources} = require('./util')(gl)
+const renderer = Renderer(gl)
+const particlePainter = ParticlePainter(null)
+const gridPainter = GridPainter(null)
 renderer.add(gridPainter)
 renderer.add(particlePainter)
 
-function initialize(settings) { 
-  var CELL_SIZE = 2 / Math.cbrt(settings.density) // ~8 particles per cell
-  var box = new BoxRegion(4*settings.density, new Bound({
+const STEP_SIZE = 1 / 60
+let sim, drawloop, resources
+
+function initialize(density, preview = false) {
+  if (resources) {
+    resources.dispose()
+    particlePainter.setBuffer(null)
+    sim = null
+  }
+  resources = createResources()
+  const box = new BoxRegion(4 * density, new Bound({
     minX: -0.6, maxX: 0.0,
     minY: -0.4, maxY: 0.4,
     minZ: -0.4, maxZ: 0.4
   }))
-  var particles = new ParticleBuffer()
+  const particles = new ParticleBuffer(resources)
   particles.addRegion(box)
   particles.create()
 
-  var grid = new MACGrid(new Bound({
+  const grid = new MACGrid(new Bound({
     minX: -0.8, maxX: 0.8,
     minY: -0.5, maxY: 0.5,
     minZ: -0.5, maxZ: 0.5
-  }), CELL_SIZE)
+  }), 2 / Math.cbrt(density), resources)
 
   particlePainter.setBuffer(particles)
-  gridPainter.setBuffer(grid)
-
-  sim = Sim(grid, particles, settings.solverSteps)
+  if (!preview) gridPainter.setBuffer(grid)
+  sim = Sim(grid, particles, simulationControls.solverSteps, resources)
 }
 
-var STEP_SIZE = 1 / 60;
+function render() {
+  gl.enable(gl.DEPTH_TEST)
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null)
+  gl.viewport(0, 0, canvas.width, canvas.height)
+  renderer.draw()
+}
 
-var drawloop = Loop(
-  () => {
-    return sim.shouldUpdate
-  },
-  (t) => {
-    if (sim.shouldUpdate) {
+function nextFrame() {
+  return new Promise(resolve => requestAnimationFrame(resolve))
+}
+
+function measure(density) {
+  detail.textContent = 'Testing density ' + density.toLocaleString()
+  const pixel = new Uint8Array(4)
+  return nextFrame().then(() => {
+    initialize(density, true)
+    return measureFrames(() => {
       sim.step(STEP_SIZE, simulationControls)
-    }
-
-    gl.enable(gl.DEPTH_TEST)
-    gl.bindFramebuffer(gl.FRAMEBUFFER, null)
-    gl.viewport(0, 0, canvas.width, canvas.height)
-    renderer.draw()
-  }  
-)
-
-drawloop.frameStats.setMode(1)
-drawloop.frameStats.domElement.style.position = 'absolute';
-drawloop.frameStats.domElement.style.left = '0px';
-drawloop.frameStats.domElement.style.top = '0px';
-document.body.appendChild(drawloop.frameStats.domElement)
-
-// drawloop.execStats.setMode(1)
-// drawloop.execStats.domElement.style.position = 'absolute';
-// drawloop.execStats.domElement.style.left = '0px';
-// drawloop.execStats.domElement.style.top = '48px';
-// document.body.appendChild(drawloop.execStats.domElement)
-
-renderer.ready.then(() => {
-  sim.shouldUpdate = true
-  drawloop.start()
-
-  renderer.camera.controls.addEventListener('change', e => {
-    drawloop.start()
+      render()
+    }, () => {
+      gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel)
+      const error = gl.getError()
+      if (error === gl.OUT_OF_MEMORY) throw new RangeError('Insufficient GPU memory')
+      if (error !== gl.NO_ERROR) throw new Error('WebGL calibration failed')
+    })
+  }).catch(error => {
+    // An unsupported texture size or failed allocation rules out this tier.
+    // Propagate other WebGL errors rather than treating them as slow frames.
+    if (error instanceof RangeError && !gl.isContextLost()) return Infinity
+    throw error
   })
+}
 
-  window.addEventListener('resize', e => {
-    drawloop.start()
+function start(density) {
+  // The probes never share particle or pressure state with the visible run.
+  simulationControls.density = density
+  initialize(density)
+  drawloop = Loop(() => sim.shouldUpdate, () => {
+    if (sim.shouldUpdate) sim.step(STEP_SIZE, simulationControls)
+    render()
   })
-})
+  drawloop.frameStats.setMode(0)
+  document.body.appendChild(drawloop.frameStats.domElement)
+  setupControls()
+  calibrationScreen.remove()
+  simulationControls.start()
+  renderer.camera.controls.addEventListener('change', drawloop.start)
+  window.addEventListener('resize', drawloop.start)
+}
 
 var simulationControls = {
   start: function() {
@@ -123,7 +138,7 @@ var simulationControls = {
   },
   restart: function() {
     var running = sim.shouldUpdate
-    initialize(simulationControls)
+    initialize(simulationControls.density)
     sim.shouldUpdate = running
     drawloop.start()
   },
@@ -133,42 +148,52 @@ var simulationControls = {
   },
   precondition: true,
   ipp: true,
-  density: 100000,  // particles per cubic meter
+  density: initialDensity,
   solverSteps: 100,
   smooth: 5,
   midpoint: true
 }
 
-initialize(simulationControls)
+function setupControls() {
+  var gui = new DAT.GUI();
+  var fluidSettings = gui.addFolder('Fluid')
+  fluidSettings.add(simulationControls, 'density')
+  fluidSettings.add(simulationControls, 'solverSteps', 1, 1000)
+  fluidSettings.add(simulationControls, 'precondition')
+  fluidSettings.add(simulationControls, 'ipp')
+  fluidSettings.add(simulationControls, 'smooth', 0, 100)
+  fluidSettings.add(simulationControls, 'midpoint').name('Midpoint flow')
+  fluidSettings.open()
+  var controls = gui.addFolder('Controls')
+  controls.add(simulationControls, 'start')
+  controls.add(simulationControls, 'stop')
+  controls.add(simulationControls, 'restart')
+  controls.add(simulationControls, 'step')
+  controls.open()
+  var display = gui.addFolder('Display')
+  display.add(particlePainter, 'drawParticles').onChange(drawloop.start)
+  display.add(particlePainter, 'drawParticleValues').onChange(drawloop.start)
+  display.add(gridPainter, 'debugValues').onChange(drawloop.start)
+  display.add(gridPainter, 'drawX').onChange(drawloop.start)
+  display.add(gridPainter, 'drawY').onChange(drawloop.start)
+  display.add(gridPainter, 'drawZ').onChange(drawloop.start)
+  display.add(gridPainter, 'drawTypes').onChange(drawloop.start)
+  display.add(gridPainter, 'drawA').onChange(drawloop.start)
+  display.add(gridPainter, 'drawDiv').onChange(drawloop.start)
+  display.add(gridPainter, 'drawp').onChange(drawloop.start)
+  display.add(gridPainter, 'drawr').onChange(drawloop.start)
+  display.add(gridPainter, 'drawz').onChange(drawloop.start)
+  display.add(gridPainter, 'draws').onChange(drawloop.start)
+  display.add(gridPainter, 'drawMIC').onChange(drawloop.start)
+}
 
-var gui = new DAT.GUI();
-var fluidSettings = gui.addFolder('Fluid')
-fluidSettings.add(simulationControls, 'density')
-fluidSettings.add(simulationControls, 'solverSteps', 1, 1000)
-fluidSettings.add(simulationControls, 'precondition')
-fluidSettings.add(simulationControls, 'ipp')
-fluidSettings.add(simulationControls, 'smooth', 0, 100)
-fluidSettings.add(simulationControls, 'midpoint').name('Midpoint flow')
-fluidSettings.open()
-var controls = gui.addFolder('Controls')
-controls.add(simulationControls, 'start')
-controls.add(simulationControls, 'stop')
-controls.add(simulationControls, 'restart')
-controls.add(simulationControls, 'step')
-controls.open()
-var display = gui.addFolder('Display')
-display.add(particlePainter, 'drawParticles').onChange(drawloop.start)
-display.add(particlePainter, 'drawParticleValues').onChange(drawloop.start)
-display.add(gridPainter, 'debugValues').onChange(drawloop.start)
-display.add(gridPainter, 'drawX').onChange(drawloop.start)
-display.add(gridPainter, 'drawY').onChange(drawloop.start)
-display.add(gridPainter, 'drawZ').onChange(drawloop.start)
-display.add(gridPainter, 'drawTypes').onChange(drawloop.start)
-display.add(gridPainter, 'drawA').onChange(drawloop.start)
-display.add(gridPainter, 'drawDiv').onChange(drawloop.start)
-display.add(gridPainter, 'drawp').onChange(drawloop.start)
-display.add(gridPainter, 'drawr').onChange(drawloop.start)
-display.add(gridPainter, 'drawz').onChange(drawloop.start)
-display.add(gridPainter, 'draws').onChange(drawloop.start)
-display.add(gridPainter, 'drawMIC').onChange(drawloop.start)
-// display.open()
+renderer.ready.then(() => {
+  document.getElementById('calibration-title').textContent = 'Calibrating for ' + targetFPS + ' FPS'
+  return calibrate(measure)
+}).then(density => {
+  // Present the first clean frame on a fresh drawing buffer.
+  return nextFrame().then(() => start(density))
+}).catch(error => {
+  if (resources) resources.dispose()
+  unsupported(error.message)
+})
