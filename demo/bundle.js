@@ -237,6 +237,7 @@
 	  ipp: true,
 	  density: initialDensity,
 	  solverSteps: 100,
+	  earlyExit: gl.webgl2,
 	  smooth: 5,
 	  midpoint: true
 	};
@@ -245,7 +246,8 @@
 	  var gui = new _datGui2.default.GUI();
 	  var fluidSettings = gui.addFolder('Fluid');
 	  fluidSettings.add(simulationControls, 'density');
-	  fluidSettings.add(simulationControls, 'solverSteps', 1, 1000);
+	  fluidSettings.add(simulationControls, 'solverSteps', 1, 1000).name('Max iterations');
+	  if (gl.webgl2) fluidSettings.add(simulationControls, 'earlyExit').name('Early exit');
 	  fluidSettings.add(simulationControls, 'precondition');
 	  fluidSettings.add(simulationControls, 'ipp');
 	  fluidSettings.add(simulationControls, 'smooth', 0, 100);
@@ -44860,10 +44862,13 @@
 	exports.default = function (gl) {
 	    var _ref = arguments.length > 1 && arguments[1] !== undefined ? arguments[1] : {},
 	        _ref$allowFloatBlend = _ref.allowFloatBlend,
-	        allowFloatBlend = _ref$allowFloatBlend === undefined ? true : _ref$allowFloatBlend;
+	        allowFloatBlend = _ref$allowFloatBlend === undefined ? true : _ref$allowFloatBlend,
+	        _ref$allowFloatLinear = _ref.allowFloatLinear,
+	        allowFloatLinear = _ref$allowFloatLinear === undefined ? true : _ref$allowFloatLinear;
 	
 	    // Rendering into RGBA32F does not imply support for additive blending.
 	    var floatBlend = allowFloatBlend && !!gl.getExtension('EXT_float_blend');
+	    var floatLinear = allowFloatLinear && !!gl.getExtension('OES_texture_float_linear');
 	
 	    var _require = __webpack_require__(2)(gl),
 	        getShader = _require.getShader,
@@ -45151,45 +45156,104 @@
 	                return prog;
 	            }
 	
-	            // Reduce independent tiles in FP32. The last tile is summed in
-	            // the vertices of the update pass, avoiding a separate scalar draw.
-	            var tileSize = 14;
+	            // Balance the number of reads per fragment with the final sum in
+	            // the quad vertices. For larger grids use smaller tiles in parallel
+	            // and a second reduction pass instead of a long serial sum.
+	            var width = grid.textureLength;
+	            var filtered = floatLinear && width <= 14 * 24;
+	            var tileSize = void 0;
+	            if (filtered) {
+	                // Aim for ten 2x2 samples per axis in the ratio shader.
+	                tileSize = Math.min(14, Math.max(8, Math.ceil(width / 20)));
+	            } else if (width <= 14 * 14) {
+	                tileSize = 14;
+	            } else if (width <= 18 * 16) {
+	                tileSize = 18;
+	            } else {
+	                tileSize = 6;
+	            }
 	            var tileDefine = '#define TILE ' + tileSize + '\n';
 	            var levels = [];
-	            var finalSize = grid.textureLength;
+	            var finalSize = width;
 	            do {
 	                finalSize = Math.ceil(finalSize / tileSize);
 	                levels.push(finalSize);
-	            } while (finalSize > tileSize);
+	            } while (finalSize > (filtered ? 24 : 16));
+	
+	            // The ratio shader samples the centers of 2x2 blocks when linear
+	            // filtering is available. The factor 1/4 cancels in both ratios.
+	            // Pad odd edges with zero sums so every sample has equal weight.
+	            if (filtered && finalSize % 2) {
+	                ++finalSize;
+	                levels[levels.length - 1] = finalSize;
+	            }
+	            var samples = filtered ? finalSize / 2 : finalSize;
 	            var partials = levels.slice(0, -1).map(function (n) {
 	                return resources.target(n);
 	            });
 	            var sigma = [resources.target(finalSize), resources.target(finalSize)];
 	            var sAs = resources.target(finalSize);
+	            if (filtered) {
+	                var _arr2 = [sigma[0], sigma[1], sAs];
+	
+	                for (var _i2 = 0; _i2 < _arr2.length; _i2++) {
+	                    var target = _arr2[_i2];
+	                    gl.bindTexture(gl.TEXTURE_2D, target.tex);
+	                    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+	                    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+	                }
+	                gl.bindTexture(gl.TEXTURE_2D, null);
+	            }
 	
 	            // Product selectors in pressure-reduce-frag.glsl (0 sums existing partials).
 	            var dotRR = 1,
 	                dotRZ = 2,
 	                dotSAs = 3;
-	            var reduce = function () {
-	                var prog = iterationProgram(tileDefine + __webpack_require__(28));
+	            function makeReduction(checkResidual) {
+	                var flags = checkResidual ? '#define CHECK_RESIDUAL\n' : '';
+	                var prog = iterationProgram(tileDefine + flags + __webpack_require__(28));
 	                gl.uniform1i(gl.getUniformLocation(prog, 'u_input'), 0);
+	                if (checkResidual) gl.uniform1i(gl.getUniformLocation(prog, 'u_rhs'), 5);
 	                var inputSize = gl.getUniformLocation(prog, 'u_inputSize');
 	                var product = gl.getUniformLocation(prog, 'u_product');
 	                return function (output, operation) {
 	                    gl.useProgram(prog);
 	                    for (var i = 0; i < levels.length; ++i) {
 	                        var source = i === 0 ? grid.PCG1 : partials[i - 1];
-	                        var target = i === partials.length ? output : partials[i];
+	                        var _target = i === partials.length ? output : partials[i];
 	                        gl.bindTexture(gl.TEXTURE_2D, source.tex);
-	                        gl.bindFramebuffer(gl.FRAMEBUFFER, target.fbo);
+	                        gl.bindFramebuffer(gl.FRAMEBUFFER, _target.fbo);
 	                        gl.uniform1f(inputSize, i === 0 ? grid.textureLength : levels[i - 1]);
 	                        gl.uniform1i(product, i === 0 ? operation : 0);
 	                        gl.viewport(0, 0, levels[i], levels[i]);
 	                        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
 	                    }
 	                };
-	            }();
+	            }
+	
+	            // Checking once per batch avoids synchronizing every iteration.
+	            // Grid size only predicts when to check. Only the current solve's
+	            // relative residual can end the loop before the requested cap.
+	            var batchSize = 16;
+	            var firstCheck = Math.max(batchSize, Math.ceil(1.2 * Math.max.apply(Math, _toConsumableArray(grid.count))));
+	            var lastCheck = solverSteps - batchSize / 2;
+	            var reduce = makeReduction(false);
+	            var reduceAndCheck = gl.webgl2 && firstCheck < lastCheck ? makeReduction(true) : null;
+	            var sums = reduceAndCheck && new Float32Array(4 * finalSize * finalSize);
+	
+	            function converged() {
+	                // The last reduction left the partial sums bound for reading.
+	                // Compare squared L2 norms to a relative tolerance of 1e-6.
+	                sums[1] = NaN; // If a read fails, never accept stale sums.
+	                gl.readPixels(0, 0, finalSize, finalSize, gl.RGBA, gl.FLOAT, sums);
+	                var rr = 0,
+	                    bb = 0;
+	                for (var i = 0; i < sums.length; i += 4) {
+	                    rr += sums[i + 1];
+	                    bb += sums[i + 2];
+	                }
+	                return Number.isFinite(bb) && rr <= bb * 1e-12;
+	            }
 	
 	            var buildA = function () {
 	                var prog = resources.program();
@@ -45335,7 +45399,7 @@
 	            // Form the scalar coefficient once per quad vertex. The fragment
 	            // shader uses that same coefficient for the center and its stencil.
 	            function makeUpdate(shader) {
-	                var vs = '#define SIZE ' + finalSize + '\n' + __webpack_require__(33);
+	                var vs = '#define SIZE ' + samples + '\n' + __webpack_require__(33);
 	                var prog = iterationProgram(shader, vs);
 	                var initial = gl.getUniformLocation(prog, 'u_initial');
 	                var precondition = gl.getUniformLocation(prog, 'u_preconditioned');
@@ -45432,6 +45496,11 @@
 	                    gl.activeTexture(gl.TEXTURE4);
 	                    gl.bindTexture(gl.TEXTURE_2D, grid.MIC1.tex);
 	                }
+	                var checkResidual = reduceAndCheck && settings.earlyExit !== false;
+	                if (checkResidual) {
+	                    gl.activeTexture(gl.TEXTURE5);
+	                    gl.bindTexture(gl.TEXTURE_2D, grid.div.tex);
+	                }
 	                gl.activeTexture(gl.TEXTURE3);
 	                gl.bindTexture(gl.TEXTURE_2D, grid.P.tex);
 	                gl.activeTexture(gl.TEXTURE0);
@@ -45446,20 +45515,30 @@
 	                var sigmaProduct = settings.precondition ? dotRZ : dotRR;
 	                var current = 0;
 	                reduce(sigma[current], sigmaProduct);
-	                for (var i = 0; i < solverSteps; ++i) {
+	                var checkAt = checkResidual ? firstCheck : Infinity;
+	                var iterations = 0;
+	                while (iterations < solverSteps) {
 	                    // Compute s and A*s together, then p, r and (for IPP) z.
-	                    updateSearch(sigma[current], i ? sigma[1 - current] : null, settings.precondition);
+	                    updateSearch(sigma[current], iterations ? sigma[1 - current] : null, settings.precondition);
 	                    reduce(sAs, dotSAs);
 	                    update(sigma[current], sAs);
 	                    if (ic) applyIC();
 	                    current = 1 - current;
-	                    reduce(sigma[current], sigmaProduct);
+	                    ++iterations;
+	                    if (iterations === checkAt && checkAt < lastCheck) {
+	                        reduceAndCheck(sigma[current], sigmaProduct);
+	                        if (converged()) break;
+	                        checkAt += batchSize;
+	                    } else {
+	                        reduce(sigma[current], sigmaProduct);
+	                    }
 	                }
 	                // Keep the final direction and preconditioned residual for debug views.
 	                updateSearch(sigma[current], solverSteps ? sigma[1 - current] : null, settings.precondition, true);
 	
 	                gl.disableVertexAttribArray(position);
 	                velocityUpdate(t);
+	                return iterations;
 	            };
 	        }();
 	
@@ -45606,12 +45685,13 @@
 	
 	                enforceBoundary();
 	
-	                pressureSolve(t, settings);
+	                var iterations = pressureSolve(t, settings);
 	
 	                // Reserve two more layers for sampling the RK2 midpoint.
 	                extrapolateVelocity(midpoint ? 4 : 1);
 	
 	                updateParticles(t, settings.smooth, midpoint);
+	                return iterations;
 	            },
 	            shouldUpdate: false
 	        };
@@ -45682,7 +45762,7 @@
 /* 28 */
 /***/ (function(module, exports) {
 
-	module.exports = "precision highp float;\n\nuniform sampler2D u_input;\nuniform float u_inputSize;\nuniform int u_product;\n\n// Sum tiles into successively smaller 32-bit textures. The first\n// level forms the dot product from PCG channels (p, r, z or As, s).\n// Inactive rows and texture padding are zeroed by the pressure passes.\nvoid main() {\n    vec2 start = float(TILE) * floor(gl_FragCoord.xy);\n    float sum = 0.0;\n    for (int y = 0; y < TILE; ++y) {\n        for (int x = 0; x < TILE; ++x) {\n            vec2 pos = start + vec2(x, y);\n            if (pos.x < u_inputSize && pos.y < u_inputSize) {\n                vec4 v = texture2D(u_input, (pos + 0.5) / u_inputSize);\n                if (u_product == 1) sum += v.y * v.y;\n                else if (u_product == 2) sum += v.y * v.z;\n                else if (u_product == 3) sum += v.w * v.z;\n                else sum += v.x;\n            }\n        }\n    }\n    gl_FragColor = vec4(sum, 0.0, 0.0, 0.0);\n}\n"
+	module.exports = "precision highp float;\n\nuniform sampler2D u_input;\n#ifdef CHECK_RESIDUAL\nuniform sampler2D u_rhs;\n#endif\nuniform float u_inputSize;\nuniform int u_product;\n\n// Sum tiles into successively smaller 32-bit textures. The first\n// level forms the dot product from PCG channels (p, r, z or As, s).\n// Inactive rows and texture padding are zeroed by the pressure passes.\nvoid main() {\n    vec2 start = float(TILE) * floor(gl_FragCoord.xy);\n    float sum = 0.0;\n    vec2 norms = vec2(0.0);\n    for (int y = 0; y < TILE; ++y) {\n        for (int x = 0; x < TILE; ++x) {\n            vec2 pos = start + vec2(x, y);\n            if (pos.x < u_inputSize && pos.y < u_inputSize) {\n                vec2 uv = (pos + 0.5) / u_inputSize;\n                vec4 v = texture2D(u_input, uv);\n#ifdef CHECK_RESIDUAL\n                // Only checkpoint passes also reduce r*r and b*b. Preserve\n                // the ordinary PCG product in red if the solve continues.\n                if (u_product == 0) {\n                    norms += v.yz;\n                } else {\n                    vec2 rb = vec2(v.y, texture2D(u_rhs, uv).y);\n                    norms += rb * rb;\n                }\n#endif\n                if (u_product == 1) sum += v.y * v.y;\n                else if (u_product == 2) sum += v.y * v.z;\n                else if (u_product == 3) sum += v.w * v.z;\n                else sum += v.x;\n            }\n        }\n    }\n    gl_FragColor = vec4(sum, norms, 0.0);\n}\n"
 
 /***/ }),
 /* 29 */

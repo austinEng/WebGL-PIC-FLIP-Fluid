@@ -79,7 +79,15 @@ PCG starts with `s = z`. Subsequent iterations preserve the previous direction u
 
 __Dot Products__
 
-The solver computes `rᵀz` once before the loop. Each iteration computes `sᵀAs` and the next `rᵀz`. Blending all the products into one pixel forces the GPU to serialize the additions. Instead, each fragment sums an independent 14×14 tile in 32-bit floating point. Larger grids repeat this step until at most one tile remains. The four vertices of the next fullscreen draw sum those partial results and compute the same scalar ratio (`α` or `β`). The fragment shader receives that ratio directly. The solver keeps two sets of partial sums for the current and previous `rᵀz` and one for `sᵀAs`. No CPU readback is required.
+The solver computes `rᵀz` once before the loop. Each iteration computes `sᵀAs` and the next `rᵀz`. Fragments sum independent tiles in 32-bit floating point. Small and medium grids use a single reduction pass per dot product. Large grids use smaller tiles and repeat the reduction to keep the work parallel. Each vertex of the next fullscreen draw sums the remaining values and computes the same scalar ratio (`α` or `β`).
+
+With `OES_texture_float_linear`, the final sum on small and medium grids samples the centers of 2×2 blocks of partial sums. Each lookup averages four entries. The factor of ¼ cancels between numerator and denominator. Padding an odd edge with zeros gives every valid entry equal weight. Other devices read each partial sum separately. Both paths leave the simulation fields on nearest-neighbor sampling.
+
+__Pressure convergence__
+
+On WebGL2, **Fluid → Early exit** makes **Max iterations** an upper bound. The solver periodically compares the current residual with the initial right-hand side. It stops when `‖r‖₂ ≤ 10⁻⁶ ‖b‖₂` or reaches the cap. This test uses the residual updated by CG. Recomputing `b − Ap` from the stored pressure can show a larger error due to rounding.
+
+The first check depends on the longest grid dimension. Subsequent checks are 16 iterations apart, skipping the final eight iterations where a GPU synchronization would save little work. Each check adds the squared norms to two unused channels of the existing dot product and reads back only the final tile sums. Disable **Early exit** to run the full iteration count without those readbacks. WebGL1 always uses the fixed count.
 
 ### Velocity Extrapolation
 
@@ -101,7 +109,7 @@ On page load the demo tests the opening frames at several grid and particle dens
 
 The simulation starts fresh at the selected density and keeps it fixed. Later splashes can run below 30 FPS. To override the result, change **Fluid → density** and click **Controls → restart**. Reload the page to calibrate again.
 
-At a density of 100,000, each IPP iteration takes four draws. Two evaluate the search direction and pressure updates and two reduce the dot products. This preserves the selected iteration count. The two particle textures each use the smallest even square that fits all position/velocity pairs.
+At a density of 100,000, each IPP iteration takes four draws. Two evaluate the search direction and pressure updates and two reduce the dot products. The two particle textures each use the smallest even square that fits all position/velocity pairs.
 
 The following measurements are historical and predate the solver corrections.
 
@@ -127,4 +135,4 @@ The following measurements are historical and predate the solver corrections.
 
 Run `node test/calibration.js` to check the startup search and timing without a GPU.
 
-Run `npm run test:server` and open [the test page](http://127.0.0.1:8738/test/) in a browser with WebGL2 and floating-point render targets. The tests run the production shaders on a small non-cubic grid. They always exercise the fallback and also run the 32-bit blending path when supported. They check trilinear scatter, occupied cells, particle interpolation, wall flux, pressure residual and final fluid divergence in all three solver modes. They also check both advection paths, the preservation of uniform motion at four alignments, and whether an isolated droplet can leave the ceiling under gravity. A larger grid checks multi-level reduction and the pressure stencil at all eight corners against an independent CPU solve. During normal playback, only the debug views read pixels back to the CPU.
+Run `npm run test:server` and open [the test page](http://127.0.0.1:8738/test/) in a browser with WebGL2 and floating-point render targets. The tests run the production shaders on a small non-cubic grid. They always exercise the fallback and also run the 32-bit blending path when supported. They check trilinear scatter, occupied cells, particle interpolation, wall flux, pressure residual and final fluid divergence in all three solver modes. They also check both advection paths, the preservation of uniform motion at four alignments, and whether an isolated droplet can leave the ceiling under gravity. Larger grids check odd tile counts, multilevel reduction and the pressure stencil at all eight corners against an independent CPU solve. A connected fluid volume tests the convergence threshold, the iteration cap and fixed-count mode.

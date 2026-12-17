@@ -150,6 +150,7 @@ var simulationControls = {
   ipp: true,
   density: initialDensity,
   solverSteps: 100,
+  earlyExit: gl.webgl2,
   smooth: 5,
   midpoint: true
 }
@@ -158,7 +159,8 @@ function setupControls() {
   var gui = new DAT.GUI();
   var fluidSettings = gui.addFolder('Fluid')
   fluidSettings.add(simulationControls, 'density')
-  fluidSettings.add(simulationControls, 'solverSteps', 1, 1000)
+  fluidSettings.add(simulationControls, 'solverSteps', 1, 1000).name('Max iterations')
+  if (gl.webgl2) fluidSettings.add(simulationControls, 'earlyExit').name('Early exit')
   fluidSettings.add(simulationControls, 'precondition')
   fluidSettings.add(simulationControls, 'ipp')
   fluidSettings.add(simulationControls, 'smooth', 0, 100)
