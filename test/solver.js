@@ -115,17 +115,17 @@ function checkIterations(grid, types, rhs, pressure, ipp) {
   rows.forEach((k, i) => near(pressure[k], p[i], 'Two-step pressure at row ' + i))
 }
 
-// The default demo fits in one reduction level. Exercise the next level,
-// including partial tiles and all six low/high padding boundaries.
-function checkLargeGrid(MACGrid, Particles, Sim) {
+// Use an odd number of tiles to catch incorrect weighting at the outer
+// edge of a filtered texture. The larger case needs a second reduction.
+function checkLargeGrid(MACGrid, Particles, Sim, maxX, maxY, maxZ) {
   const grid = new MACGrid(new Bound({
-    minX: 0, minY: 0, minZ: 0, maxX: 42, maxY: 33, maxZ: 30
+    minX: 0, minY: 0, minZ: 0, maxX, maxY, maxZ
   }), 1)
   const particles = new Particles()
   particles.addRegion({particleIterator: emit => {
-    for (const x of [0.25, 1.75, 40.75, 41.5]) {
-      for (const y of [0.5, 1.25, 31.25, 32.75]) {
-        for (const z of [0.5, 1.5, 14.75, 15.25, 28.75, 29.5]) emit(x, y, z)
+    for (const x of [0.25, 1.75, maxX - 1.25, maxX - 0.5]) {
+      for (const y of [0.5, 1.25, maxY - 1.75, maxY - 0.25]) {
+        for (const z of [0.5, 1.5, 14.75, 15.25, maxZ - 1.25, maxZ - 0.5]) emit(x, y, z)
       }
     }
   }})
@@ -142,14 +142,54 @@ function checkLargeGrid(MACGrid, Particles, Sim) {
   check(types.filter((v, i) => i % 4 === 0 && v === 1).length === particles.length,
         'All corner cells must be occupied')
   checkIterations(grid, types, read(grid.div, n), read(grid.PCG1, n), true)
-  log('Multi-level pressure reduction and corner stencils passed.')
+  log('Pressure reduction and corner stencils passed at ' + n + '×' + n + '.')
 }
 
-function run(allowFloatBlend) {
-  log(allowFloatBlend ? 'Float blending' : 'Half-float scatter and 32-bit pressure reduction')
+// Use a connected body with a free top and a nontrivial pressure field.
+// The first checkpoint should fail. Later ones may end the solve only
+// when the residual in the current grid has dropped by six orders.
+function checkConvergence(MACGrid, Particles, Sim) {
+  const grid = new MACGrid(new Bound({
+    minX: 0, minY: 0, minZ: 0, maxX: 18, maxY: 17, maxZ: 16
+  }), 1)
+  const particles = new Particles()
+  particles.addRegion(new BoxRegion(1, new Bound({
+    minX: 0.5, minY: 0.5, minZ: 0.5, maxX: 18, maxY: 15, maxZ: 16
+  })))
+  particles.create()
+  for (let i = 0; i < particles.length; ++i) {
+    particles.buffer.set([Math.sin(i), 1, Math.cos(i)], 8 * i + 4)
+  }
+  const settings = {precondition: false, smooth: 5}
+  const n = grid.textureLength
+  const solve = (sim, earlyExit) => {
+    gl.bindTexture(gl.TEXTURE_2D, particles.A.tex)
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, particles.textureLength, particles.textureLength,
+                     gl.RGBA, gl.FLOAT, particles.buffer)
+    const steps = sim.step(0, Object.assign({earlyExit}, settings))
+    const squaredNorm = target => {
+      const values = read(target, n)
+      let sum = 0
+      for (let k = 1; k < values.length; k += 4) sum += values[k] * values[k]
+      return sum
+    }
+    return {steps, residual: Math.sqrt(squaredNorm(grid.PCG1) / squaredNorm(grid.div))}
+  }
+  const capped = solve(Sim(grid, particles, 40), true)
+  check(capped.steps === 40 && capped.residual > 1e-6, 'Continue an unconverged solve to the cap')
+  const sim = Sim(grid, particles, 200)
+  const adaptive = solve(sim, true)
+  check(adaptive.steps < 200 && adaptive.residual <= 1e-6, 'Stop only after convergence')
+  check(solve(sim, false).steps === 200, 'Retain the fixed iteration option')
+  log('Pressure convergence and fixed iteration count passed.')
+}
+
+function run(allowFloatBlend, allowFloatLinear) {
+  log((allowFloatBlend ? 'Float blending' : 'Half-float scatter') +
+      (allowFloatLinear ? ' with filtered partial sums' : ' with individual partial sums'))
   const {MACGrid} = MAC(gl)
   const Particles = _ParticleBuffer(gl)
-  const {Sim} = Simulation(gl, {allowFloatBlend})
+  const {Sim} = Simulation(gl, {allowFloatBlend, allowFloatLinear})
   const grid = new MACGrid(new Bound({
     minX: 0, minY: 0, minZ: 0, maxX: 7.8, maxY: 8.2, maxZ: 9.4
   }), 1)
@@ -324,15 +364,19 @@ function run(allowFloatBlend) {
     near(released[2], 3.5, 'No lateral drift at the lid')
   }
   log('Ceiling contact and release passed for both advection modes.')
-  checkLargeGrid(MACGrid, Particles, Sim)
+  checkLargeGrid(MACGrid, Particles, Sim, 42, 32, 29)
+  checkLargeGrid(MACGrid, Particles, Sim, 58, 47, 42)
+  checkConvergence(MACGrid, Particles, Sim)
 }
 
 try {
   results.textContent = 'WebGL2'
   check(gl && gl.getExtension('EXT_color_buffer_float'), 'WebGL2 float render targets required')
   gl.webgl2 = true
-  if (gl.getExtension('EXT_float_blend')) run(true)
-  run(false)
+  const blend = !!gl.getExtension('EXT_float_blend')
+  const linear = !!gl.getExtension('OES_texture_float_linear')
+  if (blend || linear) run(blend, linear)
+  run(false, false)
   log('All checks passed.')
 } catch (error) {
   log('FAILED — ' + error.message)
