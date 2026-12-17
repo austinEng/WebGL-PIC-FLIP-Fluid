@@ -29,20 +29,28 @@ void main() {
     int row = pixel / u_particleTexLength;
     vec2 uv = (vec2(pixel - row * u_particleTexLength, row) + 0.5) / float(u_particleTexLength);
     vec4 pos = texture2D(u_particles, uv);
+    vec2 velUV = uv + vec2(1.0 / float(u_particleTexLength), 0.0);
+    vec4 vel = texture2D(u_particles, velUV);
     vec3 current = velocityAt(u_gA, pos.xyz);
 
-    if (id == pixel && u_midpoint) {
+    // Each marker represents a volume of fluid. Clip its center half a
+    // particle spacing inside every wall, away from the zero-flux face.
+    vec3 inset = min(vec3(vel.w), 0.5 * (u_max - u_min));
+    vec3 lo = u_min + inset;
+    vec3 hi = u_max - inset;
+
+    if (id == pixel && u_t == 0.0) {
+        val = pos;
+    } else if (id == pixel && u_midpoint) {
         // Follow the projected velocity field with a midpoint (RK2) step.
-        vec3 mid = clamp(pos.xyz + 0.5 * u_t * current, u_min, u_max);
-        val = vec4(clamp(pos.xyz + u_t * velocityAt(u_gA, mid), u_min, u_max), pos.w);
+        vec3 mid = clamp(pos.xyz + 0.5 * u_t * current, lo, hi);
+        val = vec4(clamp(pos.xyz + u_t * velocityAt(u_gA, mid), lo, hi), pos.w);
     } else {
         // The FLIP increment is sampled at the original particle position.
-        vec2 velUV = uv + vec2(1.0 / float(u_particleTexLength), 0.0);
-        vec4 vel = texture2D(u_particles, velUV);
         vec3 flip = vel.xyz + (current - velocityAt(u_gOld, pos.xyz));
         vec3 next = (1.0 - u_smooth) * flip + u_smooth * current;
         if (id == pixel) {
-            val = vec4(clamp(pos.xyz + u_t * next, u_min, u_max), pos.w);
+            val = vec4(clamp(pos.xyz + u_t * next, lo, hi), pos.w);
         } else {
             uv = velUV;
             val = vec4(next, vel.w);

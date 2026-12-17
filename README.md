@@ -91,6 +91,10 @@ The shader blends the projected grid velocity (PIC) with the previous particle v
 
 The default midpoint step estimates the halfway position using the projected grid velocity, then samples the projected field there to advance the particle for the full step. It keeps the same PIC/FLIP velocity update. The grid is held fixed during this midpoint calculation. Neither mode guarantees monotonic particle energy. To compare modes, toggle **Fluid → Midpoint flow** and use **Controls → restart** for a fresh run.
 
+### Particle contact with walls
+
+The wall face has zero normal grid velocity. A point placed exactly on that face can keep sampling zero even when nearby fluid moves away. For box-seeded particles, the shader limits the marker center to half the initial particle spacing from each wall. The spacing comes from the region's particle density. This is a geometric approximation to the volume represented by a marker. It applies equally on all six faces and adds no velocity or bounce. The pressure grid retains its full size.
+
 ## Performance
 
 The following measurements are historical and predate the solver corrections.
@@ -115,4 +119,4 @@ The following measurements are historical and predate the solver corrections.
 
 ## WebGL regression tests
 
-Run `npm run test:server` and open [the test page](http://127.0.0.1:8738/test/) in a browser with WebGL2 and floating-point render targets. The tests run the production shaders on a small non-cubic grid. They always exercise the fallback and also run the 32-bit blending path when supported. They check trilinear scatter, occupied cells, particle interpolation, wall flux, pressure residual and final fluid divergence in all three solver modes. They also check both advection paths and the preservation of uniform motion at four alignments. Readbacks are confined to the tests and debug views.
+Run `npm run test:server` and open [the test page](http://127.0.0.1:8738/test/) in a browser with WebGL2 and floating-point render targets. The tests run the production shaders on a small non-cubic grid. They always exercise the fallback and also run the 32-bit blending path when supported. They check trilinear scatter, occupied cells, particle interpolation, wall flux, pressure residual and final fluid divergence in all three solver modes. They also check both advection paths, the preservation of uniform motion at four alignments, and whether an isolated droplet can leave the ceiling under gravity. Readbacks are confined to the tests and debug views.
