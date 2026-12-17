@@ -17,8 +17,8 @@ void main() {
     int vV = vIdx / u_texLength;
     int vU = vIdx - vV * u_texLength;
 
-    vec2 pUV = (vec2(pU, pV) + 0.01) / float(u_texLength);
-    vec2 vUV = (vec2(vU, vV) + 0.01) / float(u_texLength);
+    vec2 pUV = (vec2(pU, pV) + 0.5) / float(u_texLength);
+    vec2 vUV = (vec2(vU, vV) + 0.5) / float(u_texLength);
 
     vec3 v_pos = texture2D(u_particles, pUV).rgb;
     vec3 v_vel = texture2D(u_particles, vUV).rgb;

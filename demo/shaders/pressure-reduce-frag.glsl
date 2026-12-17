@@ -2,18 +2,16 @@ precision highp float;
 
 uniform sampler2D u_input;
 uniform float u_inputSize;
-uniform float u_outputSize;
 uniform int u_product;
-varying vec2 f_uv;
 
-// Sum 8x8 tiles into successively smaller 32-bit textures. The first
+// Sum tiles into successively smaller 32-bit textures. The first
 // level forms the dot product from PCG channels (p, r, z or As, s).
 // Inactive rows and texture padding are zeroed by the pressure passes.
 void main() {
-    vec2 start = 8.0 * floor(f_uv * u_outputSize);
+    vec2 start = float(TILE) * floor(gl_FragCoord.xy);
     float sum = 0.0;
-    for (int y = 0; y < 8; ++y) {
-        for (int x = 0; x < 8; ++x) {
+    for (int y = 0; y < TILE; ++y) {
+        for (int x = 0; x < TILE; ++x) {
             vec2 pos = start + vec2(x, y);
             if (pos.x < u_inputSize && pos.y < u_inputSize) {
                 vec4 v = texture2D(u_input, (pos + 0.5) / u_inputSize);
