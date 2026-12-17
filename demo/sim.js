@@ -1,6 +1,8 @@
 'use strict'
 
-export default function (gl) {
+export default function (gl, {allowFloatBlend = true} = {}) {
+    // Rendering into RGBA32F does not imply support for additive blending.
+    const floatBlend = allowFloatBlend && !!gl.getExtension('EXT_float_blend')
     const {getShader, addShaders, setupFramebufferTexture} = require('./util')(gl)
 
     var quad_vbo = (function(){
@@ -16,6 +18,12 @@ export default function (gl) {
     })()
 
     function Sim (grid, particles, solverSteps) {
+
+        function scratchTarget(size, halfFloat = false) {
+            const target = {tex: gl.createTexture(), fbo: gl.createFramebuffer()}
+            setupFramebufferTexture(target.tex, target.fbo, size, size, null, halfFloat)
+            return target
+        }
 
         var projectToGrid = (function() {
             var prog = gl.createProgram()
@@ -44,13 +52,15 @@ export default function (gl) {
 
             var v_pos = gl.getAttribLocation(progAvg, "v_pos")
             var sums = ['u_sumX', 'u_sumY', 'u_sumZ'].map(name => gl.getUniformLocation(progAvg, name))
-            var scratch = {tex: gl.createTexture(), fbo: gl.createFramebuffer()}
-            setupFramebufferTexture(scratch.tex, scratch.fbo, grid.textureLength, grid.textureLength, null)
+            // Only the local weighted sums need to be blendable. Normalize
+            // into the full-precision grid before computing the FLIP delta.
+            const size = grid.textureLength
+            const scratch = scratchTarget(size, !floatBlend)
+            const halfTargets = floatBlend ? null : [scratchTarget(size, true), scratch, scratchTarget(size, true)]
 
             return function() {
-                // Each component packs (sum(w*v), sum(w)) in one pass. The old
-                // velocity texture is free until copyGrid snapshots the result.
-                var targets = [grid.B, scratch, grid.old]
+                // B and old are available until the next grid swap and copy.
+                var targets = halfTargets || [grid.B, scratch, grid.old]
                 gl.useProgram(prog)
 
                 gl.activeTexture(gl.TEXTURE0)
@@ -265,12 +275,55 @@ export default function (gl) {
 
         var pressureSolve = (function() {
 
-            var tempTex = {
-                tex: gl.createTexture(),
-                fbo: gl.createFramebuffer()
-            }
+            const tempTex = scratchTarget(2)
 
-            setupFramebufferTexture(tempTex.tex, tempTex.fbo, 2, 2, null)
+            // An entire grid's dot product can overflow FP16 or lose small
+            // residuals. Reduce in FP32 without blending on those devices.
+            function makeReduction() {
+                const prog = gl.createProgram()
+                addShaders(prog, [
+                    getShader(require('./shaders/quad-vert.glsl'), gl.VERTEX_SHADER),
+                    getShader(require('./shaders/pressure-reduce-frag.glsl'), gl.FRAGMENT_SHADER)
+                ])
+                const position = gl.getAttribLocation(prog, 'v_pos')
+                const input = gl.getUniformLocation(prog, 'u_input')
+                const inputSize = gl.getUniformLocation(prog, 'u_inputSize')
+                const outputSize = gl.getUniformLocation(prog, 'u_outputSize')
+                const product = gl.getUniformLocation(prog, 'u_product')
+                const levels = []
+                let size = grid.textureLength
+                do {
+                    const next = Math.ceil(size / 8)
+                    const target = next === 1 ? tempTex : scratchTarget(next)
+                    levels.push({size, next, target})
+                    size = next
+                } while (size > 1)
+
+                return function(x, y, operation) {
+                    gl.useProgram(prog)
+                    gl.activeTexture(gl.TEXTURE0)
+                    gl.uniform1i(input, 0)
+                    gl.bindBuffer(gl.ARRAY_BUFFER, quad_vbo)
+                    gl.enableVertexAttribArray(position)
+                    gl.vertexAttribPointer(position, 2, gl.FLOAT, false, 0, 0)
+                    let source = grid.PCG1
+                    for (let i = 0; i < levels.length; ++i) {
+                        const {size, next, target} = levels[i]
+                        gl.bindTexture(gl.TEXTURE_2D, source.tex)
+                        gl.bindFramebuffer(gl.FRAMEBUFFER, target.fbo)
+                        gl.uniform1f(inputSize, size)
+                        gl.uniform1f(outputSize, next)
+                        gl.uniform1i(product, i === 0 ? operation : 0)
+                        // Only touch the requested scalar in the shared 2x2 target.
+                        if (next === 1) gl.viewport(x, y, 1, 1)
+                        else gl.viewport(0, 0, next, next)
+                        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
+                        source = target
+                    }
+                    gl.disableVertexAttribArray(position)
+                }
+            }
+            const reduce = floatBlend ? null : makeReduction()
 
             var buildA = (function() {
                 var prog = gl.createProgram()
@@ -431,6 +484,8 @@ export default function (gl) {
             var preconditionZ = makePreconditioner(require('./shaders/pressure-preconditionz-frag.glsl'), 'u_pre', grid.MIC1)
 
             var computeSigma = (function() {
+                if (reduce) return (row, preconditioned) => reduce(0, row, preconditioned ? 2 : 1)
+
                 var prog = gl.createProgram()
                 
                 var vs = getShader(require('./shaders/pressure-sigma-vert.glsl'), gl.VERTEX_SHADER);
@@ -535,6 +590,8 @@ export default function (gl) {
             })()
 
             var computeAlpha = (function() {
+                if (reduce) return () => reduce(1, 0, 3)
+
                 var prog = gl.createProgram()
                 
                 var vs = getShader(require('./shaders/pressure-alpha-vert.glsl'), gl.VERTEX_SHADER);
@@ -835,9 +892,9 @@ export default function (gl) {
             gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW)
             gl.bindBuffer(gl.ARRAY_BUFFER, null)
 
-            return function(t, settings) {
+            return function(t, smooth, midpoint) {
                 gl.useProgram(prog)
-                
+
                 gl.bindFramebuffer(gl.FRAMEBUFFER, particles.B.fbo)
                 gl.viewport(0, 0, particles.textureLength, particles.textureLength)
 
@@ -853,8 +910,8 @@ export default function (gl) {
                 gl.bindTexture(gl.TEXTURE_2D, grid.old.tex)
                 gl.uniform1i(u_gOld, 2)
 
-                gl.uniform1f(u_smooth, settings.smooth / 100)
-                gl.uniform1i(u_midpoint, !!settings.midpoint)
+                gl.uniform1f(u_smooth, smooth / 100)
+                gl.uniform1i(u_midpoint, midpoint)
 
                 gl.uniform1i(u_particleTexLength, particles.textureLength)
                 gl.uniform1i(u_gridTexLength, grid.textureLength)
@@ -882,6 +939,7 @@ export default function (gl) {
 
         return {
             step: function(t, settings) {
+                const midpoint = settings.midpoint !== false
                 gl.clearColor(0, 0, 0, 0.0);
                 gl.disable(gl.DEPTH_TEST)
 
@@ -891,7 +949,7 @@ export default function (gl) {
 
                 // Extend both snapshots with the same face stencil. A particle
                 // can sample air up to two transverse cells from its own cell.
-                if (settings.midpoint) extrapolateVelocity(2)
+                if (midpoint) extrapolateVelocity(2)
                 copyGrid()
 
                 gravityUpdate(t);
@@ -901,9 +959,9 @@ export default function (gl) {
                 pressureSolve(t, settings);
 
                 // Reserve two more layers for sampling the RK2 midpoint.
-                extrapolateVelocity(settings.midpoint ? 4 : 1)
+                extrapolateVelocity(midpoint ? 4 : 1)
 
-                updateParticles(t, settings)
+                updateParticles(t, settings.smooth, midpoint)
 
             },
             shouldUpdate: false

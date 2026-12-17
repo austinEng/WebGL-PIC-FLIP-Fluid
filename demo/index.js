@@ -13,12 +13,23 @@ import DAT from 'dat-gui'
 const canvas = document.getElementById("canvas");
 
 const gl = canvas.getContext('webgl2') || canvas.getContext('webgl')
-gl.webgl2 = (typeof WebGL2RenderingContext !== "undefined" && gl instanceof WebGL2RenderingContext)
+function unsupported(message) {
+  canvas.style.display = 'none'
+  const notice = document.createElement('p')
+  notice.textContent = message
+  document.body.appendChild(notice)
+  throw new Error(message)
+}
 
-if (!gl.webgl2) {
-  const ext_tex_float = gl.getExtension("OES_texture_float")
-} else {
-  const ext_color_buffer_float = gl.getExtension("EXT_color_buffer_float")
+if (!gl) unsupported('This simulation requires WebGL.')
+gl.webgl2 = typeof WebGL2RenderingContext !== 'undefined' && gl instanceof WebGL2RenderingContext
+const floatTargets = gl.webgl2
+  ? gl.getExtension('EXT_color_buffer_float')
+  : gl.getExtension('OES_texture_float') && gl.getExtension('WEBGL_color_buffer_float')
+if (!floatTargets) unsupported('This simulation requires floating-point WebGL render targets.')
+if (!gl.webgl2 && !gl.getExtension('EXT_float_blend') &&
+    !(gl.getExtension('OES_texture_half_float') && gl.getExtension('EXT_color_buffer_half_float'))) {
+  unsupported('This simulation requires floating-point or half-float blending.')
 }
 
 const {ParticlePainter, GridPainter} = Painters(gl)
@@ -125,7 +136,7 @@ var simulationControls = {
   density: 100000,  // particles per cubic meter
   solverSteps: 100,
   smooth: 5,
-  midpoint: false
+  midpoint: true
 }
 
 initialize(simulationControls)
